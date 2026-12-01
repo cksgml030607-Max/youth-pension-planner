@@ -12,12 +12,12 @@
     <div class="container">
       <div class="badge-row">
         <span class="badge">공공·금융 원자료 9종 기반</span>
-        <span class="badge badge-outline">국민연금 + 연금저축펀드·보험·IRP·일반연금보험</span>
+        <span class="badge badge-outline">국민연금 + IRP 디폴트옵션 + 연금저축·보험 + KRX 지수</span>
       </div>
       <h1>청년 노후 연금 비교 시뮬레이터</h1>
       <p class="subtitle">
-        국민연금 단독 수령 시 부족분을 계산하고, <strong>연금저축펀드·연금저축보험·IRP·일반 연금보험</strong>의
-        세액공제·비과세·수수료·확정형/종신형 수령액을 실제 공시 데이터로 비교해 드립니다.
+        국민연금 단독 수령 시 부족분을 계산하고, 실제 공시된 <strong>IRP 디폴트옵션(332개) · 연금저축(88개사) · 보험 환급률(246건) · KRX 지수</strong>를
+        연동해 맞춤형 노후 현금흐름을 시뮬레이션합니다.
       </p>
     </div>
   </header>
@@ -94,6 +94,15 @@
               </select>
             </div>
 
+            <div class="form-group full-width">
+              <label for="selected_index">주식 투자 기준 지수 (KRX·KOSPI 실측)</label>
+              <select id="selected_index" name="selected_index">
+                {% for idx_name in market_indices %}
+                <option value="{{ idx_name }}">{{ idx_name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+
             <div class="form-group slider-group full-width">
               <label for="stock_ratio">
                 자산배분: 주식 <strong id="stock_ratio_val">50</strong>% : 채권 <strong id="bond_ratio_val">50</strong>%
@@ -105,6 +114,11 @@
                 <span>공격(주식 100%)</span>
               </div>
             </div>
+          </div>
+
+          <div id="active-override-box" class="override-badge hidden">
+            <span id="active-override-text"></span>
+            <button type="button" id="reset-override-btn" class="btn-link">기본 평균으로 초기화</button>
           </div>
 
           <div id="error-box" class="alert alert-error hidden" role="alert"></div>
@@ -125,7 +139,7 @@
         <h3>왼쪽에서 조건을 입력하고 시뮬레이션을 실행해 보세요</h3>
         <p class="hint">
           국민연금 단독 수령 시 예상 생활비 충족률과 기대여명 기준 부족 자금을 계산하고,
-          <strong>연금저축펀드 · IRP · 연금저축보험 · 일반 연금보험</strong>의 필요 납입액과 세후 월 수령액을 오른쪽에 한눈에 비교해 드립니다.
+          <strong>연금저축펀드 · IRP 디폴트옵션 실제 상품 · 연금저축보험 환급률 · KRX 지수 추이</strong>를 오른쪽에 한눈에 비교해 드립니다.
         </p>
       </div>
 
@@ -137,109 +151,209 @@
 
       <!-- 결과 섹션 -->
       <div id="results-section" class="results-wrapper hidden">
-      <!-- KPI 카드 -->
-      <section class="kpi-grid">
-        <article class="kpi-card">
-          <span class="kpi-label">국민연금 1인당 월평균</span>
-          <strong class="kpi-value" id="kpi-nps-monthly">-</strong>
-          <span class="kpi-sub" id="kpi-nps-sub">-</span>
-        </article>
-        <article class="kpi-card">
-          <span class="kpi-label">희망 생활비 충족률</span>
-          <strong class="kpi-value" id="kpi-coverage">-</strong>
-          <span class="kpi-sub" id="kpi-gap-monthly">-</span>
-        </article>
-        <article class="kpi-card">
-          <span class="kpi-label">기대여명 기준 총 부족 자금</span>
-          <strong class="kpi-value warn" id="kpi-total-gap">-</strong>
-          <span class="kpi-sub" id="kpi-life-exp">-</span>
-        </article>
-        <article class="kpi-card">
-          <span class="kpi-label">물가 반영 목표 목돈</span>
-          <strong class="kpi-value accent" id="kpi-target-lump">-</strong>
-          <span class="kpi-sub" id="kpi-nominal-gap">-</span>
-        </article>
-      </section>
+        <!-- KPI 카드 -->
+        <section class="kpi-grid">
+          <article class="kpi-card">
+            <span class="kpi-label">국민연금 1인당 월평균</span>
+            <strong class="kpi-value" id="kpi-nps-monthly">-</strong>
+            <span class="kpi-sub" id="kpi-nps-sub">-</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">희망 생활비 충족률</span>
+            <strong class="kpi-value" id="kpi-coverage">-</strong>
+            <span class="kpi-sub" id="kpi-gap-monthly">-</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">기대여명 기준 총 부족 자금</span>
+            <strong class="kpi-value warn" id="kpi-total-gap">-</strong>
+            <span class="kpi-sub" id="kpi-life-exp">-</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">물가 반영 목표 목돈</span>
+            <strong class="kpi-value accent" id="kpi-target-lump">-</strong>
+            <span class="kpi-sub" id="kpi-nominal-gap">-</span>
+          </article>
+        </section>
 
-      <!-- 차트 영역 -->
-      <section class="charts-grid">
-        <div class="card">
+        <!-- 차트 영역 1: 월 현금흐름 & 필요 월납입액 -->
+        <section class="charts-grid">
+          <div class="card">
+            <div class="card-header">
+              <h3>시나리오별 노후 월 현금흐름 (세후·현재가치)</h3>
+              <p class="hint">국민연금 단독 vs 개인연금(최적 세후 수단 기준) 월 10·30·50만 원 추가 납입</p>
+            </div>
+            <div class="chart-box">
+              <canvas id="cashflowChart"></canvas>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>4대 개인연금 상품별 목표 달성 필요 월 납입액</h3>
+              <p class="hint">은퇴 시점 부족분 충당을 위해 매월 모아야 하는 금액(역산) 비교</p>
+            </div>
+            <div class="chart-box">
+              <canvas id="requiredChart"></canvas>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4대 개인연금 비교표 -->
+        <section class="card">
           <div class="card-header">
-            <h3>시나리오별 노후 월 현금흐름 (세후·현재가치)</h3>
-            <p class="hint">국민연금 단독 vs 개인연금(최적 세후 수단 기준) 월 10·30·50만 원 추가 납입</p>
+            <h2>2. 4대 개인연금 상품별 정밀 비교 (확정형 vs 종신형 · 세전/세후)</h2>
+            <p class="hint">금감원 연금저축·IRP 디폴트옵션·보험 상품비교 공시 데이터 및 소득세법 세율 적용</p>
           </div>
-          <div class="chart-box">
-            <canvas id="cashflowChart"></canvas>
+          <div class="table-responsive">
+            <table class="comparison-table">
+              <thead>
+                <tr>
+                  <th>상품명</th>
+                  <th>수령 방식</th>
+                  <th>순수익률 (수수료)</th>
+                  <th>목표 달성 필요 월납입</th>
+                  <th>월 10만 납입<br /><small>(세후 월수령 / 환급)</small></th>
+                  <th>월 30만 납입<br /><small>(세후 월수령 / 환급)</small></th>
+                  <th>월 50만 납입<br /><small>(세후 월수령 / 환급)</small></th>
+                </tr>
+              </thead>
+              <tbody id="products-tbody"></tbody>
+            </table>
           </div>
-        </div>
+        </section>
 
-        <div class="card">
+        <!-- 실제 공시 상품 추천 & 직접 적용 -->
+        <section class="card">
           <div class="card-header">
-            <h3>4대 개인연금 상품별 목표 달성 필요 월 납입액</h3>
-            <p class="hint">은퇴 시점 부족분 충당을 위해 매월 모아야 하는 금액(역산) 비교</p>
+            <h2>3. 성향별 실제 공시 TOP 5 상품 추천 및 직접 시뮬레이션 적용</h2>
+            <p class="hint" id="top-products-hint">버튼을 누르면 해당 실제 상품의 공시 수익률·수수료로 위 시뮬레이션을 즉시 재계산합니다.</p>
           </div>
-          <div class="chart-box">
-            <canvas id="requiredChart"></canvas>
+
+          <div class="tab-bar">
+            <button type="button" class="tab-btn active" data-tab="tab-irp">IRP 디폴트옵션 TOP 5</button>
+            <button type="button" class="tab-btn" data-tab="tab-fund">연금저축 자산운용 TOP 5</button>
+            <button type="button" class="tab-btn" data-tab="tab-ins">연금저축보험 상품 TOP 8</button>
           </div>
-        </div>
-      </section>
 
-      <!-- 4대 개인연금 비교표 -->
-      <section class="card">
-        <div class="card-header">
-          <h2>2. 4대 개인연금 상품별 정밀 비교 (확정형 vs 종신형 · 세전/세후)</h2>
-          <p class="hint">금감원 연금저축·IRP 디폴트옵션·보험 상품비교 공시 데이터 및 소득세법 세율 적용</p>
-        </div>
-        <div class="table-responsive">
-          <table class="comparison-table">
-            <thead>
-              <tr>
-                <th>상품명</th>
-                <th>수령 방식</th>
-                <th>순수익률 (수수료)</th>
-                <th>목표 달성 필요 월납입</th>
-                <th>월 10만 납입<br /><small>(세후 월수령 / 환급)</small></th>
-                <th>월 30만 납입<br /><small>(세후 월수령 / 환급)</small></th>
-                <th>월 50만 납입<br /><small>(세후 월수령 / 환급)</small></th>
-              </tr>
-            </thead>
-            <tbody id="products-tbody"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- 자산배분 변동성 밴드 -->
-      <section class="card">
-        <div class="card-header">
-          <h2>3. 자산배분(주식:채권) 예상 수익 범위 (월 30만 원 납입 · 현재가치 기준)</h2>
-          <p class="hint" id="alloc-hint">-</p>
-        </div>
-        <div class="band-grid" id="alloc-band-grid"></div>
-      </section>
-
-      <!-- AI 해석 리포트 -->
-      <section class="card ai-card">
-        <div class="card-header ai-header">
-          <div>
-            <h2>4. AI 맞춤형 연금 전략 리포트</h2>
-            <p class="hint" id="ai-source-note">계산된 수치를 바탕으로 생성된 해설입니다.</p>
+          <div id="tab-irp" class="tab-panel">
+            <div class="table-responsive">
+              <table class="comparison-table">
+                <thead>
+                  <tr>
+                    <th>상품명</th>
+                    <th>사업자</th>
+                    <th>유형 / 보장</th>
+                    <th>1년 수익률</th>
+                    <th>3년 누적 (연환산)</th>
+                    <th>합성총보수</th>
+                    <th>적용</th>
+                  </tr>
+                </thead>
+                <tbody id="top-irp-tbody"></tbody>
+              </table>
+            </div>
           </div>
-          <div class="action-buttons">
-            <button type="button" id="copy-btn" class="btn btn-secondary">결과 복사</button>
-            <button type="button" id="download-btn" class="btn btn-secondary">Markdown 다운로드</button>
-          </div>
-        </div>
-        <div id="ai-report-body" class="ai-report-body"></div>
-      </section>
 
-      <!-- 원자료 검증 영역 -->
-      <section class="card verification-card">
-        <div class="card-header">
-          <h3>5. 원자료 출처 및 검산 검증 정보</h3>
-        </div>
-        <ul id="verification-list" class="verification-list"></ul>
-      </section>
-    </div>
+          <div id="tab-fund" class="tab-panel hidden">
+            <div class="table-responsive">
+              <table class="comparison-table">
+                <thead>
+                  <tr>
+                    <th>금융회사 (자산운용·증권)</th>
+                    <th>적립금 (억 원)</th>
+                    <th>'25.3분기</th>
+                    <th>5년 연평균</th>
+                    <th>10년 연평균</th>
+                    <th>5년 수수료율</th>
+                  </tr>
+                </thead>
+                <tbody id="top-fund-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="tab-ins" class="tab-panel hidden">
+            <div class="table-responsive">
+              <table class="comparison-table">
+                <thead>
+                  <tr>
+                    <th>보험사</th>
+                    <th>상품명</th>
+                    <th>공시이율</th>
+                    <th>1년 환급률</th>
+                    <th>10년 환급률</th>
+                    <th>15년 환급률</th>
+                    <th>적용</th>
+                  </tr>
+                </thead>
+                <tbody id="top-ins-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 차트 영역 2: 권역별 장기 수익률 & 보험 경과기간 환급률 -->
+        <section class="charts-grid">
+          <div class="card">
+            <div class="card-header">
+              <h3>권역별 장기 연평균 수익률 비교 (3·5·7·10년)</h3>
+              <p class="hint">금감원 연금저축 비교공시 88개사 기준 (자산운용/펀드 vs 생명·손해보험)</p>
+            </div>
+            <div class="chart-box">
+              <canvas id="sectorChart"></canvas>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>연금저축보험 경과기간별 평균 해약환급률 (%)</h3>
+              <p class="hint">초기 1~3년 사업비로 인한 원금 손실 구간 및 10년+ 장기 유지 회복 추이</p>
+            </div>
+            <div class="chart-box">
+              <canvas id="refundCurveChart"></canvas>
+            </div>
+          </div>
+        </section>
+
+        <!-- 자산배분 및 선택 KRX/KOSPI 지수 실측 분석 -->
+        <section class="card">
+          <div class="card-header">
+            <h2>4. 선택 지수 실측 추이 & 자산배분 예상 수익 범위</h2>
+            <p class="hint" id="alloc-hint">-</p>
+          </div>
+
+          <div class="index-metrics-row" id="index-metrics-row"></div>
+
+          <div class="chart-box chart-box-sm">
+            <canvas id="indexLineChart"></canvas>
+          </div>
+
+          <div class="band-grid" id="alloc-band-grid"></div>
+        </section>
+
+        <!-- AI 해석 리포트 -->
+        <section class="card ai-card">
+          <div class="card-header ai-header">
+            <div>
+              <h2>5. AI 맞춤형 연금 전략 리포트</h2>
+              <p class="hint" id="ai-source-note">계산된 수치를 바탕으로 생성된 해설입니다.</p>
+            </div>
+            <div class="action-buttons">
+              <button type="button" id="copy-btn" class="btn btn-secondary">결과 복사</button>
+              <button type="button" id="download-btn" class="btn btn-secondary">Markdown 다운로드</button>
+            </div>
+          </div>
+          <div id="ai-report-body" class="ai-report-body"></div>
+        </section>
+
+        <!-- 원자료 검증 영역 -->
+        <section class="card verification-card">
+          <div class="card-header">
+            <h3>6. 원자료 출처 및 검산 검증 정보</h3>
+          </div>
+          <ul id="verification-list" class="verification-list"></ul>
+        </section>
+      </div>
     </section>
   </main>
 

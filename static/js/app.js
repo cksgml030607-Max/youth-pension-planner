@@ -9,10 +9,19 @@ const bondVal = document.getElementById("bond_ratio_val");
 const riskSelect = document.getElementById("risk_profile");
 const copyBtn = document.getElementById("copy-btn");
 const downloadBtn = document.getElementById("download-btn");
+const overrideBox = document.getElementById("active-override-box");
+const overrideText = document.getElementById("active-override-text");
+const resetOverrideBtn = document.getElementById("reset-override-btn");
 
 let cashflowChartInstance = null;
 let requiredChartInstance = null;
+let sectorChartInstance = null;
+let refundCurveChartInstance = null;
+let indexLineChartInstance = null;
 let latestResponseData = null;
+
+let selectedIrpProduct = "";
+let selectedInsProduct = "";
 
 function formatWon(won) {
   const num = Math.round(Number(won) || 0);
@@ -37,6 +46,25 @@ function clearError() {
   errorBox.classList.add("hidden");
 }
 
+function updateOverrideUI() {
+  const parts = [];
+  if (selectedIrpProduct) parts.push(`IRP: ${selectedIrpProduct}`);
+  if (selectedInsProduct) parts.push(`보험: ${selectedInsProduct}`);
+  if (parts.length > 0) {
+    overrideText.textContent = `적용 중인 실제 상품 → ${parts.join(" / ")}`;
+    overrideBox.classList.remove("hidden");
+  } else {
+    overrideBox.classList.add("hidden");
+  }
+}
+
+resetOverrideBtn.addEventListener("click", () => {
+  selectedIrpProduct = "";
+  selectedInsProduct = "";
+  updateOverrideUI();
+  runAnalysis();
+});
+
 stockSlider.addEventListener("input", () => {
   const s = Number(stockSlider.value);
   stockVal.textContent = s;
@@ -49,6 +77,18 @@ riskSelect.addEventListener("change", () => {
   stockSlider.value = target;
   stockVal.textContent = target;
   bondVal.textContent = 100 - target;
+  selectedIrpProduct = "";
+  updateOverrideUI();
+});
+
+// 탭 전환
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
+    btn.classList.add("active");
+    document.getElementById(btn.dataset.tab).classList.remove("hidden");
+  });
 });
 
 function validateInputs(payload) {
@@ -119,10 +159,154 @@ function renderCharts(sim) {
       responsive: true,
       maintainAspectRatio: false,
       plugins: { legend: { display: false } },
+      scales: { y: { title: { display: true, text: "월 납입액 (만 원)" } } },
+    },
+  });
+
+  // 권역별 장기 수익률 비교 차트
+  const sec = sim.market_insights.sector_comparison;
+  if (sectorChartInstance) sectorChartInstance.destroy();
+  sectorChartInstance = new Chart(document.getElementById("sectorChart"), {
+    type: "bar",
+    data: {
+      labels: sec.horizons,
+      datasets: [
+        { label: "자산운용·증권 평균 (%)", data: sec.fund_returns, backgroundColor: "#1a56db" },
+        { label: "생명·손해보험 평균 (%)", data: sec.ins_returns, backgroundColor: "#0e9f6e" },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: { y: { title: { display: true, text: "연평균 수익률 (%)" } } },
+    },
+  });
+
+  // 연금저축보험 경과기간별 해약환급률 곡선
+  const curve = sim.market_insights.insurance_refund_curve;
+  if (refundCurveChartInstance) refundCurveChartInstance.destroy();
+  refundCurveChartInstance = new Chart(document.getElementById("refundCurveChart"), {
+    type: "line",
+    data: {
+      labels: curve.map((c) => `${c.years}년`),
+      datasets: [
+        {
+          label: "평균 해약환급률 (%)",
+          data: curve.map((c) => c.avg_refund_rate),
+          borderColor: "#d97706",
+          backgroundColor: "rgba(217, 119, 6, 0.12)",
+          fill: true,
+          tension: 0.25,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: { y: { title: { display: true, text: "환급률 (%)" } } },
+    },
+  });
+
+  // 선택한 KRX/KOSPI 지수 1년 추이 라인 차트
+  const alloc = sim.asset_allocation;
+  if (indexLineChartInstance) indexLineChartInstance.destroy();
+  indexLineChartInstance = new Chart(document.getElementById("indexLineChart"), {
+    type: "line",
+    data: {
+      labels: alloc.index_dates,
+      datasets: [
+        {
+          label: `${alloc.selected_index} 종가 추이`,
+          data: alloc.index_closes,
+          borderColor: "#1a56db",
+          backgroundColor: "rgba(26, 86, 219, 0.08)",
+          fill: true,
+          pointRadius: 1.5,
+          tension: 0.15,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
       scales: {
-        y: { title: { display: true, text: "월 납입액 (만 원)" } },
+        x: { ticks: { maxTicksLimit: 8 } },
+        y: { title: { display: true, text: "지수 (pt)" } },
       },
     },
+  });
+}
+
+function renderTopProducts(mi) {
+  document.getElementById("top-products-hint").textContent =
+    `현재 성향(${mi.irp_risk_level}) 기준 상위 공시 상품입니다. '적용'을 누르면 해당 상품의 실제 수익률·수수료로 재계산합니다.`;
+
+  // IRP TOP 5
+  const irpTbody = document.getElementById("top-irp-tbody");
+  irpTbody.innerHTML = "";
+  mi.top_irp_products.forEach((item) => {
+    const isSelected = mi.selected_irp_product === item.product;
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><strong>${item.product}</strong></td>
+      <td>${item.provider}</td>
+      <td>${item.product_type}<br /><small class="hint">${item.principal_guaranteed}</small></td>
+      <td>${item.ret_1y !== null ? item.ret_1y + "%" : "-"}</td>
+      <td>${item.ret_3y_cum !== null ? item.ret_3y_cum + "%" : "-"}<br /><small class="hint">(연 ${item.ret_3y_ann}%)</small></td>
+      <td>${item.fee}%</td>
+      <td><button type="button" class="btn btn-secondary btn-xs apply-irp-btn" data-name="${item.product}">${isSelected ? "적용중" : "이 상품 적용"}</button></td>
+    `;
+    irpTbody.appendChild(tr);
+  });
+
+  document.querySelectorAll(".apply-irp-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedIrpProduct = btn.dataset.name;
+      updateOverrideUI();
+      runAnalysis();
+    });
+  });
+
+  // 연금저축 자산운용 TOP 5
+  const fundTbody = document.getElementById("top-fund-tbody");
+  fundTbody.innerHTML = "";
+  mi.top_fund_companies.forEach((f) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><strong>${f.company}</strong></td>
+      <td>${f.reserves_eok.toLocaleString()}억</td>
+      <td>${f.ret_25q3 !== null ? f.ret_25q3 + "%" : "-"}</td>
+      <td><strong>${f.ret_5y}%</strong></td>
+      <td>${f.ret_10y !== null ? f.ret_10y + "%" : "-"}</td>
+      <td>${f.fee_5y}%</td>
+    `;
+    fundTbody.appendChild(tr);
+  });
+
+  // 연금저축보험 상품 TOP 8
+  const insTbody = document.getElementById("top-ins-tbody");
+  insTbody.innerHTML = "";
+  mi.top_insurance_products.forEach((ins) => {
+    const isSelected = mi.selected_ins_product === ins.product;
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${ins.company}</td>
+      <td><strong>${ins.product}</strong></td>
+      <td><strong>${ins.declared_rate}%</strong></td>
+      <td>${ins.refund_1y !== null ? ins.refund_1y + "%" : "-"}</td>
+      <td>${ins.refund_10y !== null ? ins.refund_10y + "%" : "-"}</td>
+      <td>${ins.refund_15y !== null ? ins.refund_15y + "%" : "-"}</td>
+      <td><button type="button" class="btn btn-secondary btn-xs apply-ins-btn" data-name="${ins.product}">${isSelected ? "적용중" : "이 상품 적용"}</button></td>
+    `;
+    insTbody.appendChild(tr);
+  });
+
+  document.querySelectorAll(".apply-ins-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedInsProduct = btn.dataset.name;
+      updateOverrideUI();
+      runAnalysis();
+    });
   });
 }
 
@@ -161,9 +345,19 @@ function renderResults(data) {
     tbody.appendChild(row);
   });
 
+  renderTopProducts(sim.market_insights);
+
   const alloc = sim.asset_allocation;
   document.getElementById("alloc-hint").textContent =
-    `주식 ${alloc.stock_ratio}% : 채권 ${alloc.bond_ratio}% | 참고: KRX 코스피 최근 1년 실측 수익률 ${alloc.krx_kospi_1y_return_pct}% (변동성 ${alloc.krx_kospi_1y_vol_pct}%)`;
+    `선택 지수: ${alloc.selected_index} (${alloc.index_category}) | 자산배분 주식 ${alloc.stock_ratio}% : 채권 ${alloc.bond_ratio}%`;
+
+  document.getElementById("index-metrics-row").innerHTML = `
+    <div class="metric-pill"><span>최근 종가</span><strong>${alloc.index_last_close.toLocaleString()} pt</strong></div>
+    <div class="metric-pill"><span>1년 실측 수익률</span><strong>${alloc.index_1y_return_pct}%</strong></div>
+    <div class="metric-pill"><span>1년 연환산 변동성</span><strong>${alloc.index_1y_vol_pct}%</strong></div>
+    <div class="metric-pill"><span>1년 최대낙폭 (MDD)</span><strong style="color: var(--danger);">${alloc.index_mdd_1y_pct}%</strong></div>
+  `;
+
   document.getElementById("alloc-band-grid").innerHTML = `
     <div class="band-item">
       <span>보수적 시나리오 (연 ${alloc.conservative_rate_pct}%)</span>
@@ -181,7 +375,7 @@ function renderResults(data) {
 
   document.getElementById("ai-source-note").textContent =
     data.ai_source === "gemini"
-      ? "Google Gemini API가 원자료 계산 수치를 바탕으로 생성한 맞춤형 전략 리포트입니다."
+      ? "Google Gemini API가 9개 CSV 원자료 수치와 추천 상품을 바탕으로 생성한 전략 리포트입니다."
       : "기본 요약 리포트입니다. (.env에 GEMINI_API_KEY를 입력하면 Gemini AI 맞춤형 리포트가 생성됩니다.)";
   document.getElementById("ai-report-body").textContent = data.ai_report;
 
@@ -220,6 +414,7 @@ function buildMarkdownReport(data) {
 - 현재 나이: ${inp.current_age}세 → 은퇴 예정: ${inp.retire_age}세 (적립 기간 ${inp.years_to_retire}년)
 - 국민연금 유형: ${nps.type} (월평균 ${nps.monthly_avg_won.toLocaleString()}원, 생활비 충족률 ${nps.coverage_pct}%)
 - 기대여명(${inp.gender}): 은퇴 후 ${nps.life_expectancy_years}년
+- 선택 기준 지수: ${inp.selected_index}
 - 총 부족 자금(현재가치): ${nps.total_gap_today_won.toLocaleString()}원
 - 물가(${inp.inflation_rate_pct}%) 반영 은퇴 시점 목표 목돈: ${nps.target_lump_sum_nominal_won.toLocaleString()}원
 
@@ -256,8 +451,7 @@ downloadBtn.addEventListener("click", () => {
   URL.revokeObjectURL(url);
 });
 
-form.addEventListener("submit", async (e) => {
-  e.preventDefault();
+async function runAnalysis() {
   clearError();
 
   const payload = {
@@ -271,6 +465,9 @@ form.addEventListener("submit", async (e) => {
     payout_years: Number(document.getElementById("payout_years").value),
     risk_profile: document.getElementById("risk_profile").value,
     stock_ratio: Number(document.getElementById("stock_ratio").value),
+    selected_index: document.getElementById("selected_index").value,
+    selected_irp_product: selectedIrpProduct,
+    selected_ins_product: selectedInsProduct,
   };
 
   const clientErr = validateInputs(payload);
@@ -299,4 +496,9 @@ form.addEventListener("submit", async (e) => {
   } finally {
     loadingBox.classList.add("hidden");
   }
+}
+
+form.addEventListener("submit", (e) => {
+  e.preventDefault();
+  runAnalysis();
 });

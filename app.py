@@ -34,12 +34,11 @@ TAX_CREDIT_RATES = {
     "5500_above": {"label": "총급여 5,500만 원 초과 (13.2%)", "rate": 0.132},
 }
 
-# 상품별 세제·수령 방식 규칙
 PRODUCT_RULES = {
     "연금저축펀드": {
         "tax_deductible": True,
         "annual_deduct_limit_won": 6_000_000,
-        "pension_income_tax_rate": 0.055,  # 55~69세 기준 5.5% (지방소득세 포함)
+        "pension_income_tax_rate": 0.055,
         "payout_type": "확정기간형",
         "description": "납입 시 세액공제(연 600만 원 한도) + 장기 펀드/ETF 투자, 은퇴 후 지정 기간 분할 인출",
     },
@@ -60,7 +59,7 @@ PRODUCT_RULES = {
     "연금보험 (일반 저축성)": {
         "tax_deductible": False,
         "annual_deduct_limit_won": 0,
-        "pension_income_tax_rate": 0.0,  # 비과세 요건(10년 이상 유지 등) 충족 시 0%
+        "pension_income_tax_rate": 0.0,
         "payout_type": "종신형",
         "description": "납입 시 세액공제는 없으나 비과세 요건 충족 시 수령액 전액 비과세(0%), 종신 수령",
     },
@@ -83,6 +82,16 @@ RISK_PROFILE_MAP = {
         "default_stock_ratio": 80,
     },
 }
+
+SELECTABLE_INDICES = [
+    ("코스피", "KOSPI시리즈"),
+    ("코스피 200", "KOSPI시리즈"),
+    ("KRX 300", "KRX시리즈"),
+    ("코리아 밸류업 지수", "KRX시리즈"),
+    ("코스닥", "KOSDAQ시리즈"),
+    ("금융", "KOSPI시리즈"),
+    ("IT 서비스", "KOSDAQ시리즈"),
+]
 
 # ---------------------------------------------------------------------------
 # 3. 9개 CSV 원자료 로더 및 전처리
@@ -108,7 +117,6 @@ def load_nps_data() -> dict[str, Any]:
     path = DATA_DIR / "노령종류별 지급현황(202507~202606).csv"
     df = pd.read_csv(path, encoding="cp949", header=[0, 1])
 
-    # 병합 헤더로 인해 발생하는 Unnamed 상위 컬럼명을 직전 월 이름으로 채움
     cols = []
     last_month = ""
     for c0, c1 in df.columns:
@@ -120,7 +128,7 @@ def load_nps_data() -> dict[str, Any]:
 
     type_col = df.columns[0]
     month_names = []
-    for c0, c1 in df.columns[1:]:
+    for c0, _ in df.columns[1:]:
         if c0 not in month_names:
             month_names.append(c0)
 
@@ -131,7 +139,6 @@ def load_nps_data() -> dict[str, Any]:
         if not p_type or p_type == "nan":
             continue
 
-        # 12개월 전체 합산 평균 및 최근월 수치 계산
         monthly_avgs = []
         latest_cnt = _clean_number(row[(latest_month, "수급자수")])
         latest_amt = _clean_number(row[(latest_month, "금액")])
@@ -192,43 +199,129 @@ def load_life_expectancy_data() -> dict[str, Any]:
 
 
 def load_pension_savings_data() -> dict[str, Any]:
-    """금융감독원 연금저축_비교공시.csv에서 펀드/보험 평균 수익률과 수수료율을 계산합니다."""
+    """금융감독원 연금저축_비교공시.csv에서 권역별 장기 수익률·수수료 및 상위 회사 TOP 5를 추출합니다."""
     path = DATA_DIR / "연금저축_비교공시.csv"
     df = pd.read_csv(path, encoding="utf-8-sig", skiprows=6, header=[0, 1])
 
-    companies = df.iloc[:, 0].astype(str)
-    ret_5y = pd.to_numeric(df.iloc[:, 7], errors="coerce")
-    ret_10y = pd.to_numeric(df.iloc[:, 9], errors="coerce")
-    fee_5y = pd.to_numeric(df.iloc[:, 11], errors="coerce")
-    fee_10y = pd.to_numeric(df.iloc[:, 13], errors="coerce")
+    clean_df = pd.DataFrame({
+        "company": df.iloc[:, 0].astype(str).str.strip(),
+        "reserves_million": df.iloc[:, 1].apply(_clean_number),
+        "ret_25q3": pd.to_numeric(df.iloc[:, 2], errors="coerce"),
+        "ret_24": pd.to_numeric(df.iloc[:, 4], errors="coerce"),
+        "fee_24": pd.to_numeric(df.iloc[:, 5], errors="coerce"),
+        "ret_3y": pd.to_numeric(df.iloc[:, 6], errors="coerce"),
+        "ret_5y": pd.to_numeric(df.iloc[:, 7], errors="coerce"),
+        "ret_7y": pd.to_numeric(df.iloc[:, 8], errors="coerce"),
+        "ret_10y": pd.to_numeric(df.iloc[:, 9], errors="coerce"),
+        "fee_3y": pd.to_numeric(df.iloc[:, 10], errors="coerce"),
+        "fee_5y": pd.to_numeric(df.iloc[:, 11], errors="coerce"),
+        "fee_7y": pd.to_numeric(df.iloc[:, 12], errors="coerce"),
+        "fee_10y": pd.to_numeric(df.iloc[:, 13], errors="coerce"),
+    })
 
-    is_ins = companies.str.contains("보험|생명|화재", na=False)
-    is_fund = companies.str.contains("자산운용|투자|증권", na=False)
+    is_ins = clean_df["company"].str.contains("보험|생명|화재", na=False)
+    is_fund = clean_df["company"].str.contains("자산운용|투자|증권", na=False)
 
-    fund_ret_5y = float(ret_5y[is_fund].mean())
-    fund_fee_5y = float(fee_5y[is_fund].mean())
-    ins_ret_5y = float(ret_5y[is_ins].mean())
-    ins_fee_5y = float(fee_5y[is_ins].mean())
+    def _top_list(sub_df: pd.DataFrame, n: int = 5) -> list[dict[str, Any]]:
+        valid = sub_df.dropna(subset=["ret_5y"]).sort_values("ret_5y", ascending=False).head(n)
+        rows = []
+        for _, r in valid.iterrows():
+            rows.append({
+                "company": r["company"],
+                "reserves_eok": round(r["reserves_million"] / 100.0, 1) if pd.notna(r["reserves_million"]) else 0.0,
+                "ret_25q3": round(float(r["ret_25q3"]), 2) if pd.notna(r["ret_25q3"]) else None,
+                "ret_5y": round(float(r["ret_5y"]), 2),
+                "ret_10y": round(float(r["ret_10y"]), 2) if pd.notna(r["ret_10y"]) else None,
+                "fee_5y": round(float(r["fee_5y"]), 2) if pd.notna(r["fee_5y"]) else 0.0,
+            })
+        return rows
+
+    sector_comparison = {
+        "horizons": ["3년", "5년", "7년", "10년"],
+        "fund_returns": [
+            round(float(clean_df.loc[is_fund, "ret_3y"].mean()), 2),
+            round(float(clean_df.loc[is_fund, "ret_5y"].mean()), 2),
+            round(float(clean_df.loc[is_fund, "ret_7y"].mean()), 2),
+            round(float(clean_df.loc[is_fund, "ret_10y"].mean()), 2),
+        ],
+        "ins_returns": [
+            round(float(clean_df.loc[is_ins, "ret_3y"].mean()), 2),
+            round(float(clean_df.loc[is_ins, "ret_5y"].mean()), 2),
+            round(float(clean_df.loc[is_ins, "ret_7y"].mean()), 2),
+            round(float(clean_df.loc[is_ins, "ret_10y"].mean()), 2),
+        ],
+        "fund_fees": [
+            round(float(clean_df.loc[is_fund, "fee_3y"].mean()), 2),
+            round(float(clean_df.loc[is_fund, "fee_5y"].mean()), 2),
+            round(float(clean_df.loc[is_fund, "fee_7y"].mean()), 2),
+            round(float(clean_df.loc[is_fund, "fee_10y"].mean()), 2),
+        ],
+        "ins_fees": [
+            round(float(clean_df.loc[is_ins, "fee_3y"].mean()), 2),
+            round(float(clean_df.loc[is_ins, "fee_5y"].mean()), 2),
+            round(float(clean_df.loc[is_ins, "fee_7y"].mean()), 2),
+            round(float(clean_df.loc[is_ins, "fee_10y"].mean()), 2),
+        ],
+    }
 
     return {
         "row_count": len(df),
-        "fund_avg_return_5y": round(fund_ret_5y, 2),
-        "fund_avg_fee_5y": round(fund_fee_5y, 2),
-        "fund_avg_return_10y": round(float(ret_10y[is_fund].mean()), 2),
-        "fund_avg_fee_10y": round(float(fee_10y[is_fund].mean()), 2),
-        "ins_avg_return_5y": round(ins_ret_5y, 2),
-        "ins_avg_fee_5y": round(ins_fee_5y, 2),
+        "fund_avg_return_5y": sector_comparison["fund_returns"][1],
+        "fund_avg_fee_5y": sector_comparison["fund_fees"][1],
+        "fund_avg_return_10y": sector_comparison["fund_returns"][3],
+        "fund_avg_fee_10y": sector_comparison["fund_fees"][3],
+        "ins_avg_return_5y": sector_comparison["ins_returns"][1],
+        "ins_avg_fee_5y": sector_comparison["ins_fees"][1],
+        "sector_comparison": sector_comparison,
+        "top_funds": _top_list(clean_df[is_fund], 5),
+        "top_insurers": _top_list(clean_df[is_ins], 5),
     }
 
 
 def load_insurance_product_data() -> dict[str, Any]:
-    """연금저축보험_상품비교_20261201152717593.csv(헤더 없음)에서 공시이율·환급률을 계산합니다."""
+    """연금저축보험_상품비교_20261201152717593.csv에서 공시이율, 경과기간별 환급률 곡선, 상품 목록을 추출합니다."""
     path = DATA_DIR / "연금저축보험_상품비교_20261201152717593.csv"
     df = pd.read_csv(path, encoding="utf-8-sig", header=None)
 
-    rates = df.iloc[:, 11].apply(_clean_number).dropna()
-    refund_10y = df[df.iloc[:, 2] == 10].iloc[:, 5].apply(_clean_number).dropna()
-    refund_15y = df[df.iloc[:, 2] == 15].iloc[:, 5].apply(_clean_number).dropna()
+    df_clean = pd.DataFrame({
+        "company": df.iloc[:, 0].astype(str).str.strip(),
+        "product": df.iloc[:, 1].astype(str).str.strip(),
+        "years": pd.to_numeric(df.iloc[:, 2], errors="coerce"),
+        "refund_rate": df.iloc[:, 5].apply(_clean_number),
+        "declared_rate": df.iloc[:, 11].apply(_clean_number),
+        "fee_note": df.iloc[:, 12].astype(str).str.strip(),
+    })
+
+    rates = df_clean["declared_rate"].dropna()
+
+    # 경과기간별(1, 3, 5, 7, 10, 15, 20, 30년) 평균 해약환급률 곡선
+    periods = [1, 3, 5, 7, 10, 15, 20, 30]
+    refund_curve = []
+    for yr in periods:
+        sub_r = df_clean.loc[df_clean["years"] == yr, "refund_rate"].dropna()
+        if len(sub_r):
+            refund_curve.append({"years": yr, "avg_refund_rate": round(float(sub_r.mean()), 2)})
+
+    # 개별 상품 요약 (공시이율 + 1년/10년/15년 환급률)
+    products_list = []
+    for (comp, prod), grp in df_clean.groupby(["company", "product"], sort=False):
+        rate_val = grp["declared_rate"].dropna()
+        if not len(rate_val):
+            continue
+        r1 = grp.loc[grp["years"] == 1, "refund_rate"].dropna()
+        r10 = grp.loc[grp["years"] == 10, "refund_rate"].dropna()
+        r15 = grp.loc[grp["years"] == 15, "refund_rate"].dropna()
+        products_list.append({
+            "company": comp,
+            "product": prod,
+            "declared_rate": round(float(rate_val.iloc[0]), 2),
+            "refund_1y": round(float(r1.iloc[0]), 2) if len(r1) else None,
+            "refund_10y": round(float(r10.iloc[0]), 2) if len(r10) else None,
+            "refund_15y": round(float(r15.iloc[0]), 2) if len(r15) else None,
+            "fee_note": str(grp["fee_note"].iloc[0])[:60],
+        })
+
+    products_list.sort(key=lambda x: (x["declared_rate"], x["refund_10y"] or 0), reverse=True)
 
     return {
         "row_count": len(df),
@@ -236,26 +329,38 @@ def load_insurance_product_data() -> dict[str, Any]:
         "avg_declared_rate": round(float(rates.mean()), 2),
         "min_declared_rate": round(float(rates.min()), 2),
         "max_declared_rate": round(float(rates.max()), 2),
-        "avg_refund_rate_10y": round(float(refund_10y.mean()), 2) if len(refund_10y) else 105.0,
-        "avg_refund_rate_15y": round(float(refund_15y.mean()), 2) if len(refund_15y) else 113.0,
-        # 공시이율 대비 장기 사업비 반영(약 0.55%p 차감 추정)
         "estimated_expense_drag": 0.55,
+        "refund_curve": refund_curve,
+        "top_products": products_list[:8],
+        "all_products_map": {p["product"]: p for p in products_list},
     }
 
 
 def load_irp_default_option_data() -> dict[str, Any]:
-    """퇴직연금_디폴트옵션_비교공시.csv에서 위험등급별 수익률과 합성총보수를 계산합니다."""
+    """퇴직연금_디폴트옵션_비교공시.csv에서 위험등급별 통계와 실제 TOP 5 상품 목록을 추출합니다."""
     path = DATA_DIR / "퇴직연금_디폴트옵션_비교공시.csv"
     df = pd.read_csv(path, encoding="utf-8-sig", skiprows=6, header=[0, 1])
 
-    risk_col = df.iloc[:, 4].astype(str).str.strip()
-    by_risk: dict[str, dict[str, float]] = {}
+    clean_df = pd.DataFrame({
+        "product": df.iloc[:, 0].astype(str).str.strip(),
+        "provider": df.iloc[:, 1].astype(str).str.strip(),
+        "principal_guaranteed": df.iloc[:, 2].astype(str).str.strip(),
+        "product_type": df.iloc[:, 3].astype(str).str.strip(),
+        "risk_level": df.iloc[:, 4].astype(str).str.strip(),
+        "ret_1y": pd.to_numeric(df.iloc[:, 11], errors="coerce"),
+        "ret_3y_cum": pd.to_numeric(df.iloc[:, 12], errors="coerce"),
+        "fee": pd.to_numeric(df.iloc[:, 13], errors="coerce"),
+    })
+
+    by_risk: dict[str, dict[str, Any]] = {}
+    top_by_risk: dict[str, list[dict[str, Any]]] = {}
+    all_products_map: dict[str, dict[str, Any]] = {}
 
     for level in ["초저위험", "저위험", "중위험", "고위험"]:
-        sub = df[risk_col == level]
-        y1 = pd.to_numeric(sub.iloc[:, 11], errors="coerce").dropna()
-        y3_cum = pd.to_numeric(sub.iloc[:, 12], errors="coerce").dropna()
-        fee = pd.to_numeric(sub.iloc[:, 13], errors="coerce").dropna()
+        sub = clean_df[clean_df["risk_level"] == level].copy()
+        y1 = sub["ret_1y"].dropna()
+        y3_cum = sub["ret_3y_cum"].dropna()
+        fee = sub["fee"].dropna()
 
         y1_mean = float(y1.mean()) if len(y1) else 0.0
         y3_cum_mean = float(y3_cum.mean()) if len(y3_cum) else 0.0
@@ -270,45 +375,96 @@ def load_irp_default_option_data() -> dict[str, Any]:
             "fee": round(fee_mean, 2),
         }
 
-    return {"row_count": len(df), "by_risk": by_risk}
+        # 3년 수익률 기준 정렬 (없으면 1년 수익률)
+        sub["sort_key"] = sub["ret_3y_cum"].fillna(sub["ret_1y"])
+        top_sub = sub.dropna(subset=["sort_key"]).sort_values("sort_key", ascending=False).head(5)
+
+        top_list = []
+        for _, r in top_sub.iterrows():
+            r3_cum = float(r["ret_3y_cum"]) if pd.notna(r["ret_3y_cum"]) else None
+            r3_ann = (((1.0 + r3_cum / 100.0) ** (1.0 / 3.0) - 1.0) * 100.0) if (r3_cum is not None and r3_cum > -100) else None
+            item = {
+                "product": r["product"],
+                "provider": r["provider"],
+                "principal_guaranteed": r["principal_guaranteed"],
+                "product_type": r["product_type"],
+                "risk_level": level,
+                "ret_1y": round(float(r["ret_1y"]), 2) if pd.notna(r["ret_1y"]) else None,
+                "ret_3y_cum": round(r3_cum, 2) if r3_cum is not None else None,
+                "ret_3y_ann": round(r3_ann, 2) if r3_ann is not None else round(float(r["ret_1y"]), 2),
+                "fee": round(float(r["fee"]), 2) if pd.notna(r["fee"]) else 0.0,
+            }
+            top_list.append(item)
+            all_products_map[item["product"]] = item
+
+        top_by_risk[level] = top_list
+
+    return {
+        "row_count": len(df),
+        "by_risk": by_risk,
+        "top_by_risk": top_by_risk,
+        "all_products_map": all_products_map,
+    }
 
 
 def load_market_index_data() -> dict[str, Any]:
-    """KRX/KOSPI 4개 지수 CSV에서 최근 1년 시세·등락률·연환산 변동성을 계산합니다."""
+    """KRX/KOSPI 4개 지수 CSV에서 선택 가능한 7개 대표/섹터 지수의 1년 추이, 수익률, 변동성, MDD를 계산합니다."""
     idx_df = pd.read_csv(DATA_DIR / "stock_market_index_20251201_20261130.csv", encoding="utf-8-sig")
     kospi_df = pd.read_csv(DATA_DIR / "KOSPI_전체지수_시세.csv", encoding="cp949")
     krx_chg_df = pd.read_csv(DATA_DIR / "KRX_전체지수_등락률.csv", encoding="cp949")
     krx_quote_df = pd.read_csv(DATA_DIR / "KRX_전체지수_시세.csv", encoding="cp949")
 
     benchmarks = {}
-    for name, cat in [("코스피", "KOSPI시리즈"), ("코스피 200", "KOSPI시리즈"), ("KRX 300", "KRX시리즈")]:
-        sub = idx_df[(idx_df["지수명"] == name) & (idx_df["지수분류명"] == cat)].sort_values("기준일자")
-        daily_ret = pd.to_numeric(sub["등락률"], errors="coerce").dropna()
-        if len(daily_ret) > 10:
+    for name, cat in SELECTABLE_INDICES:
+        sub = idx_df[(idx_df["지수명"] == name) & (idx_df["지수분류명"] == cat)].sort_values("기준일자").copy()
+        sub["close_num"] = sub["종가"].apply(_clean_number)
+        sub["ret_num"] = pd.to_numeric(sub["등락률"], errors="coerce")
+        sub = sub.dropna(subset=["close_num", "ret_num"])
+
+        if len(sub) > 10:
+            daily_ret = sub["ret_num"]
+            closes = sub["close_num"]
             ann_ret = ((1.0 + daily_ret / 100.0).prod() ** (252.0 / len(daily_ret)) - 1.0) * 100.0
             ann_vol = float(daily_ret.std() * np.sqrt(252.0))
-        else:
-            ann_ret, ann_vol = 7.0, 18.0
+            rolling_max = closes.cummax()
+            mdd = float(((closes - rolling_max) / rolling_max).min() * 100.0)
 
-        last_close = _clean_number(sub.iloc[-1]["종가"]) if len(sub) else 0.0
+            # 차트용 5일 간격 샘플링 (마지막 일자 포함)
+            sampled = sub.iloc[::5]
+            if sampled.iloc[-1]["기준일자"] != sub.iloc[-1]["기준일자"]:
+                sampled = pd.concat([sampled, sub.iloc[[-1]]])
+
+            dates = [f"{str(d)[:4]}-{str(d)[4:6]}-{str(d)[6:8]}" for d in sampled["기준일자"]]
+            close_series = [round(float(c), 2) for c in sampled["close_num"]]
+            first_close = round(float(closes.iloc[0]), 2)
+            last_close = round(float(closes.iloc[-1]), 2)
+        else:
+            ann_ret, ann_vol, mdd = 7.0, 18.0, -15.0
+            dates, close_series = [], []
+            first_close, last_close = 0.0, 0.0
+
         benchmarks[name] = {
-            "trading_days": int(len(daily_ret)),
-            "last_close": round(last_close, 2),
+            "name": name,
+            "category": cat,
+            "trading_days": int(len(sub)),
+            "first_close": first_close,
+            "last_close": last_close,
             "ann_return_1y": round(float(ann_ret), 2),
             "ann_vol_1y": round(ann_vol, 2),
+            "mdd_1y": round(mdd, 2),
+            "dates": dates,
+            "closes": close_series,
         }
 
-    # KRX_전체지수_등락률에서 대표 지수 1건 참고 추출
     krx300_row = krx_chg_df[krx_chg_df["지수명"] == "KRX 300"]
-    krx300_period_chg = (
-        round(_clean_number(krx300_row.iloc[0]["등락률"]), 2) if len(krx300_row) else 0.0
-    )
+    krx300_period_chg = round(_clean_number(krx300_row.iloc[0]["등락률"]), 2) if len(krx300_row) else 0.0
 
     return {
         "stock_index_rows": len(idx_df),
         "kospi_quote_count": len(kospi_df),
         "krx_quote_count": len(krx_quote_df),
         "krx300_period_change": krx300_period_chg,
+        "selectable_names": [name for name, _ in SELECTABLE_INDICES],
         "benchmarks": benchmarks,
     }
 
@@ -331,7 +487,6 @@ def get_datasets() -> dict[str, Any]:
 # 4. 복리 적립·역산·인출(확정기간형 vs 종신형) 재무 계산 헬퍼
 # ---------------------------------------------------------------------------
 def fv_monthly(monthly_payment: float, annual_rate: float, years: int) -> float:
-    """매월 동일 금액 납입 시 은퇴 시점 미래가치(원)를 계산합니다."""
     months = years * 12
     if months <= 0:
         return 0.0
@@ -342,7 +497,6 @@ def fv_monthly(monthly_payment: float, annual_rate: float, years: int) -> float:
 
 
 def required_monthly_payment(target_fv: float, annual_rate: float, years: int) -> float:
-    """목표 목돈(target_fv)을 모으기 위해 매월 필요한 납입액(원)을 역산합니다."""
     if target_fv <= 0 or years <= 0:
         return 0.0
     months = years * 12
@@ -354,7 +508,6 @@ def required_monthly_payment(target_fv: float, annual_rate: float, years: int) -
 
 
 def monthly_annuity_payout(lump_sum: float, post_retire_rate: float, payout_years: float) -> float:
-    """은퇴 적립금을 지정 기간(확정기간 또는 기대여명 종신) 동안 매월 인출할 때의 월 수령액(원)입니다."""
     months = max(1, int(round(payout_years * 12)))
     if lump_sum <= 0:
         return 0.0
@@ -364,19 +517,23 @@ def monthly_annuity_payout(lump_sum: float, post_retire_rate: float, payout_year
     return lump_sum * (r_m / (1.0 - (1.0 + r_m) ** (-months)))
 
 
-def get_expected_net_rates(datasets: dict[str, Any], risk_profile: str, stock_ratio: int) -> dict[str, Any]:
-    """원자료 CSV 공시 데이터와 투자 성향을 매칭해 상품 4종의 세전/수수료 차감 후 순수익률을 산출합니다."""
+def get_expected_net_rates(
+    datasets: dict[str, Any],
+    risk_profile: str,
+    stock_ratio: int,
+    selected_irp_product: str = "",
+    selected_ins_product: str = "",
+) -> dict[str, Any]:
+    """원자료 CSV 공시 데이터·선택 상품·투자 성향을 매칭해 4대 상품 순수익률을 산출합니다."""
     ps = datasets["pension_savings"]
     ins = datasets["insurance"]
-    irp = datasets["irp"]["by_risk"]
+    irp_data = datasets["irp"]
 
-    # 성향별 기대수익률 기준 (초보자가 납득할 수 있도록 장기 평균 + 공시 데이터 결합)
-    # 단기 1년 급등락 왜곡을 막기 위해 장기 주식 기대수익률은 7.5% 기준에 KRX 실측 참고, 채권은 3.2% 기준
     long_term_stock_ret = 0.075
     long_term_bond_ret = 0.032
     alloc_gross_ret = (stock_ratio / 100.0) * long_term_stock_ret + ((100 - stock_ratio) / 100.0) * long_term_bond_ret
 
-    # 1) 연금저축펀드: 자산배분/성향 기반 기대수익률 - 금감원 공시 펀드 평균 수수료(1.06%)
+    # 1) 연금저축펀드
     fund_fee = ps["fund_avg_fee_5y"] / 100.0
     if risk_profile == "안정형":
         fund_gross = max(0.038, alloc_gross_ret)
@@ -386,21 +543,35 @@ def get_expected_net_rates(datasets: dict[str, Any], risk_profile: str, stock_ra
         fund_gross = max(0.072, alloc_gross_ret)
     fund_net = max(0.015, fund_gross - fund_fee)
 
-    # 2) IRP: 퇴직연금 디폴트옵션 공시 위험등급별 수익률·합성총보수 반영
-    irp_level = RISK_PROFILE_MAP[risk_profile]["irp_risk_level"]
-    irp_info = irp[irp_level]
-    # 3년 연환산이 최근 강세장으로 높을 경우 장기 시뮬레이션 상한(8.5%)으로 안정화
-    irp_gross_raw = irp_info["return_3y_ann"] / 100.0
-    irp_gross = min(0.085, max(0.025, irp_gross_raw))
-    irp_fee = irp_info["fee"] / 100.0
+    # 2) IRP: 특정 상품 선택 시 해당 상품 실측 수치, 미선택 시 성향별 평균
+    irp_map = irp_data["all_products_map"]
+    if selected_irp_product and selected_irp_product in irp_map:
+        p_info = irp_map[selected_irp_product]
+        irp_gross_raw = p_info["ret_3y_ann"] / 100.0
+        irp_gross = min(0.095, max(0.025, irp_gross_raw))
+        irp_fee = p_info["fee"] / 100.0
+        irp_note = f"선택 상품 [{selected_irp_product}] 실측 3년 연환산({p_info['ret_3y_ann']}%, 장기상한 9.5%) - 합성총보수({p_info['fee']}%)"
+    else:
+        irp_level = RISK_PROFILE_MAP[risk_profile]["irp_risk_level"]
+        irp_info = irp_data["by_risk"][irp_level]
+        irp_gross_raw = irp_info["return_3y_ann"] / 100.0
+        irp_gross = min(0.085, max(0.025, irp_gross_raw))
+        irp_fee = irp_info["fee"] / 100.0
+        irp_note = f"디폴트옵션 '{irp_level}' 공시 3년 연환산({irp_info['return_3y_ann']}%, 장기상한 8.5%) - 합성총보수({irp_info['fee']}%)"
     irp_net = max(0.015, irp_gross - irp_fee)
 
-    # 3) 연금저축보험: 상품비교 공시이율 평균(2.31%) - 사업비/수수료 드래그
-    ins_declared = ins["avg_declared_rate"] / 100.0
+    # 3) 연금저축보험 & 4) 일반 연금보험: 특정 상품 선택 시 해당 공시이율 적용
+    ins_map = ins["all_products_map"]
+    if selected_ins_product and selected_ins_product in ins_map:
+        ins_item = ins_map[selected_ins_product]
+        ins_declared = ins_item["declared_rate"] / 100.0
+        ins_note_prefix = f"선택 상품 [{selected_ins_product}] 공시이율({ins_item['declared_rate']}%)"
+    else:
+        ins_declared = ins["avg_declared_rate"] / 100.0
+        ins_note_prefix = f"금감원 상품비교 공시이율 평균({ins['avg_declared_rate']}%)"
+
     ins_fee = ps["ins_avg_fee_5y"] / 100.0
     sav_ins_net = max(0.012, ins_declared - (ins_fee * 0.5))
-
-    # 4) 일반 연금보험 (저축성): 공시이율 평균 기반, 사업비(약 0.55%) 차감
     gen_ins_net = max(0.012, ins_declared - (ins["estimated_expense_drag"] / 100.0))
 
     return {
@@ -408,31 +579,31 @@ def get_expected_net_rates(datasets: dict[str, Any], risk_profile: str, stock_ra
             "gross_pct": round(fund_gross * 100, 2),
             "fee_pct": round(fund_fee * 100, 2),
             "net_pct": round(fund_net * 100, 2),
-            "source_note": f"자산배분(주식 {stock_ratio}%:채권 {100-stock_ratio}%) 및 금감원 공시 펀드 평균 수수료({ps['fund_avg_fee_5y']}%) 반영",
+            "source_note": f"자산배분(주식 {stock_ratio}%:채권 {100-stock_ratio}%) 및 공시 펀드 평균 수수료({ps['fund_avg_fee_5y']}%) 반영",
         },
         "IRP (개인형 퇴직연금)": {
             "gross_pct": round(irp_gross * 100, 2),
             "fee_pct": round(irp_fee * 100, 2),
             "net_pct": round(irp_net * 100, 2),
-            "source_note": f"디폴트옵션 '{irp_level}' 공시 3년 연환산({irp_info['return_3y_ann']}%, 장기상한 8.5% 적용) - 합성총보수({irp_info['fee']}%)",
+            "source_note": irp_note,
         },
         "연금저축보험": {
             "gross_pct": round(ins_declared * 100, 2),
             "fee_pct": round((ins_fee * 0.5) * 100, 2),
             "net_pct": round(sav_ins_net * 100, 2),
-            "source_note": f"금감원 상품비교 공시이율 평균({ins['avg_declared_rate']}%) 및 보험권 수수료 반영",
+            "source_note": f"{ins_note_prefix} 및 보험권 수수료 반영",
         },
         "연금보험 (일반 저축성)": {
             "gross_pct": round(ins_declared * 100, 2),
             "fee_pct": round(ins["estimated_expense_drag"], 2),
             "net_pct": round(gen_ins_net * 100, 2),
-            "source_note": f"공시이율 평균({ins['avg_declared_rate']}%) - 사업비율({ins['estimated_expense_drag']}%) 반영 (비과세)",
+            "source_note": f"{ins_note_prefix} - 사업비율({ins['estimated_expense_drag']}%) 반영 (비과세)",
         },
     }
 
 
 def run_simulation(payload: dict[str, Any]) -> dict[str, Any]:
-    """사용자 입력과 9개 CSV 원자료를 결합해 전체 시뮬레이션 결과를 산출합니다."""
+    """사용자 입력과 9개 CSV 원자료를 결합해 전체 시뮬레이션 및 추천 상품·지수 분석을 산출합니다."""
     datasets = get_datasets()
 
     current_age = int(payload["current_age"])
@@ -445,6 +616,9 @@ def run_simulation(payload: dict[str, Any]) -> dict[str, Any]:
     risk_profile = payload["risk_profile"]
     stock_ratio = int(payload["stock_ratio"])
     payout_years_fixed = int(payload["payout_years"])
+    selected_index = payload.get("selected_index", "코스피")
+    selected_irp_product = payload.get("selected_irp_product", "")
+    selected_ins_product = payload.get("selected_ins_product", "")
 
     years_to_retire = retire_age - current_age
     inflation_rate = inflation_pct / 100.0
@@ -460,13 +634,11 @@ def run_simulation(payload: dict[str, Any]) -> dict[str, Any]:
     life_table = datasets["life"]["table"]
     lookup_age = min(max(retire_age, min(life_table.keys())), max(life_table.keys()))
     life_expectancy_years = life_table[lookup_age].get(gender, life_table[lookup_age]["전체"])
-
     total_gap_today_won = monthly_gap_today_won * 12.0 * life_expectancy_years
 
-    # 3) 물가상승률 반영 은퇴 시점 필요 월 부족분 및 목표 목돈(명목 가치)
+    # 3) 물가상승률 반영 은퇴 시점 필요 월 부족분 및 목표 목돈
     inflation_factor = (1.0 + inflation_rate) ** years_to_retire
     monthly_gap_nominal_won = monthly_gap_today_won * inflation_factor
-    # 은퇴 후 인출기 보수적 실질수익률(연 2.5% 가정) 기준 필요 목돈 계산
     post_retire_rate = 0.025
     r_m_post = post_retire_rate / 12.0
     total_payout_months = max(1, int(round(life_expectancy_years * 12)))
@@ -475,9 +647,11 @@ def run_simulation(payload: dict[str, Any]) -> dict[str, Any]:
     else:
         target_lump_sum_nominal_won = 0.0
 
-    # 4) 세액공제율 및 상품별 순수익률
+    # 4) 4대 상품별 시뮬레이션
     tax_credit_rate = TAX_CREDIT_RATES[salary_bracket]["rate"]
-    net_rates = get_expected_net_rates(datasets, risk_profile, stock_ratio)
+    net_rates = get_expected_net_rates(
+        datasets, risk_profile, stock_ratio, selected_irp_product, selected_ins_product
+    )
 
     scenario_amounts_man = [10, 30, 50]
     products_result = []
@@ -487,28 +661,22 @@ def run_simulation(payload: dict[str, Any]) -> dict[str, Any]:
         net_r = rate_info["net_pct"] / 100.0
         payout_period = payout_years_fixed if rule["payout_type"] == "확정기간형" else life_expectancy_years
 
-        # (A) 목표 목돈(세후 수령 기준) 달성을 위한 역산 월 필요 납입액
-        # 수령 시 연금소득세만큼 목표 목돈을 gross-up
         tax_factor = 1.0 - rule["pension_income_tax_rate"]
         gross_target_lump = target_lump_sum_nominal_won / tax_factor if tax_factor > 0 else target_lump_sum_nominal_won
         req_monthly_won = required_monthly_payment(gross_target_lump, net_r, years_to_retire)
 
-        # (B) 월 10/30/50만 원 납입 시나리오
         scenarios = {}
         for amt_man in scenario_amounts_man:
             amt_won = amt_man * 10_000
             accum_nominal = fv_monthly(amt_won, net_r, years_to_retire)
-            # 현재 가치 환산 적립금 (물가 할인)
             accum_real = accum_nominal / inflation_factor
 
-            # 연간 세액공제 환급액
             if rule["tax_deductible"]:
                 eligible_annual = min(amt_won * 12, rule["annual_deduct_limit_won"])
                 annual_tax_refund = eligible_annual * tax_credit_rate
             else:
                 annual_tax_refund = 0.0
 
-            # 은퇴 후 월 수령액 (세전 / 세후, 현재 가치 및 명목 가치)
             gross_monthly_nominal = monthly_annuity_payout(accum_nominal, post_retire_rate, payout_period)
             net_monthly_nominal = gross_monthly_nominal * (1.0 - rule["pension_income_tax_rate"])
             net_monthly_real = net_monthly_nominal / inflation_factor
@@ -543,20 +711,27 @@ def run_simulation(payload: dict[str, Any]) -> dict[str, Any]:
             "scenarios": scenarios,
         })
 
-    # 5) 자산배분 변동성 밴드 (주식:채권 비율에 따른 월 30만 원 납입 시 보수/기본/낙관 범위)
-    kospi_bench = datasets["market"]["benchmarks"].get("코스피", {"ann_return_1y": 34.2, "ann_vol_1y": 58.2})
-    # 장기(20~35년) 연환산 변동성은 단기 1년 급변동(58%) 대비 장기 평균 회귀를 반영해 주식 16%, 채권 4% 기준 스케일링
-    stock_vol_lt = 0.16
+    # 5) 선택한 KRX/KOSPI 지수 실측 데이터 및 자산배분 변동성 밴드
+    idx_bench = datasets["market"]["benchmarks"].get(selected_index) or datasets["market"]["benchmarks"]["코스피"]
+    # 선택한 지수의 실측 변동성을 장기(20~35년) 스케일로 정규화(최소 12% ~ 최대 24%)해 현실적인 장기 밴드 구성
+    stock_vol_lt = min(0.24, max(0.12, (idx_bench["ann_vol_1y"] / 100.0) * 0.35))
     bond_vol_lt = 0.04
     port_vol = math.sqrt(((stock_ratio / 100.0) * stock_vol_lt) ** 2 + (((100 - stock_ratio) / 100.0) * bond_vol_lt) ** 2)
     base_rate = (stock_ratio / 100.0) * 0.075 + ((100 - stock_ratio) / 100.0) * 0.032 - 0.008
-    # 장기 분산 효과(1/sqrt(T))를 반영한 연평균 수익률 신뢰구간
     horizon_se = port_vol / math.sqrt(max(1, years_to_retire))
     rate_conservative = max(0.01, base_rate - horizon_se)
     rate_optimistic = min(0.12, base_rate + horizon_se)
 
     sample_contrib = 300_000
     alloc_band = {
+        "selected_index": idx_bench["name"],
+        "index_category": idx_bench["category"],
+        "index_1y_return_pct": idx_bench["ann_return_1y"],
+        "index_1y_vol_pct": idx_bench["ann_vol_1y"],
+        "index_mdd_1y_pct": idx_bench["mdd_1y"],
+        "index_last_close": idx_bench["last_close"],
+        "index_dates": idx_bench["dates"],
+        "index_closes": idx_bench["closes"],
         "stock_ratio": stock_ratio,
         "bond_ratio": 100 - stock_ratio,
         "expected_net_pct": round(base_rate * 100, 2),
@@ -566,8 +741,20 @@ def run_simulation(payload: dict[str, Any]) -> dict[str, Any]:
         "accum_30m_conservative_real": round(fv_monthly(sample_contrib, rate_conservative, years_to_retire) / inflation_factor),
         "accum_30m_base_real": round(fv_monthly(sample_contrib, base_rate, years_to_retire) / inflation_factor),
         "accum_30m_optimistic_real": round(fv_monthly(sample_contrib, rate_optimistic, years_to_retire) / inflation_factor),
-        "krx_kospi_1y_return_pct": kospi_bench["ann_return_1y"],
-        "krx_kospi_1y_vol_pct": kospi_bench["ann_vol_1y"],
+    }
+
+    # 6) 실제 금융상품·회사·보험 환급률 상세 데이터 반환
+    irp_risk_level = RISK_PROFILE_MAP[risk_profile]["irp_risk_level"]
+    market_insights = {
+        "irp_risk_level": irp_risk_level,
+        "selected_irp_product": selected_irp_product,
+        "selected_ins_product": selected_ins_product,
+        "top_irp_products": datasets["irp"]["top_by_risk"].get(irp_risk_level, []),
+        "top_fund_companies": datasets["pension_savings"]["top_funds"],
+        "top_ins_companies": datasets["pension_savings"]["top_insurers"],
+        "sector_comparison": datasets["pension_savings"]["sector_comparison"],
+        "insurance_refund_curve": datasets["insurance"]["refund_curve"],
+        "top_insurance_products": datasets["insurance"]["top_products"],
     }
 
     return {
@@ -583,6 +770,7 @@ def run_simulation(payload: dict[str, Any]) -> dict[str, Any]:
             "risk_profile": risk_profile,
             "stock_ratio": stock_ratio,
             "payout_years_fixed": payout_years_fixed,
+            "selected_index": idx_bench["name"],
         },
         "national_pension": {
             "type": pension_type,
@@ -599,6 +787,7 @@ def run_simulation(payload: dict[str, Any]) -> dict[str, Any]:
         },
         "products": products_result,
         "asset_allocation": alloc_band,
+        "market_insights": market_insights,
         "verification": {
             "nps_period": datasets["nps"]["period"],
             "life_ref_year": datasets["life"]["reference_year"],
@@ -613,7 +802,7 @@ def run_simulation(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def generate_ai_report(sim_result: dict[str, Any]) -> tuple[str, str]:
-    """Python이 계산한 수치를 바탕으로 Gemini API에 맞춤형 해설 리포트를 요청합니다."""
+    """Python이 계산한 수치와 실제 TOP 공시 상품·지수 데이터를 바탕으로 Gemini API 리포트를 생성합니다."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key or api_key == "your_gemini_api_key_here":
         logger.warning("GEMINI_API_KEY가 설정되지 않아 기본 요약 리포트를 반환합니다.")
@@ -621,46 +810,52 @@ def generate_ai_report(sim_result: dict[str, Any]) -> tuple[str, str]:
 
     nps = sim_result["national_pension"]
     inp = sim_result["inputs"]
+    alloc = sim_result["asset_allocation"]
+    mi = sim_result["market_insights"]
+
     prods_summary = "\n".join(
         f"- {p['name']} ({p['payout_type']} {p['payout_years']}년, 순수익률 {p['net_return_pct']}%): "
-        f"목표 달성 필요 월납입 {p['required_monthly_won']:,}원 | "
-        f"월 30만원 납입 시 은퇴 후 세후 월 {p['scenarios']['30']['net_monthly_real_won']:,}원(현재가치), "
-        f"연 세액공제 환급 {p['scenarios']['30']['annual_tax_refund_won']:,}원"
+        f"필요 월납입 {p['required_monthly_won']:,}원 | "
+        f"월 30만원 납입 시 세후 월 {p['scenarios']['30']['net_monthly_real_won']:,}원, 연 세액공제 {p['scenarios']['30']['annual_tax_refund_won']:,}원"
         for p in sim_result["products"]
     )
+    top_irp_txt = ", ".join(
+        f"{x['product']}({x['provider']}, 3년연환산 {x['ret_3y_ann']}%, 보수 {x['fee']}%)"
+        for x in mi["top_irp_products"][:3]
+    )
+    top_fund_txt = ", ".join(
+        f"{x['company']}(5년 {x['ret_5y']}%, 수수료 {x['fee_5y']}%)"
+        for x in mi["top_fund_companies"][:3]
+    )
 
-    prompt = f"""당신은 한국의 청년층을 위한 친절하고 전문적인 연금·재무설계 전문가입니다.
-아래에 제공된 모든 수치는 Python과 공공·금융 공시 원자료(CSV)로 정확히 계산된 값입니다.
-숫자를 새로 창작하거나 변경하지 말고, 반드시 제공된 수치만 인용해 맞춤형 해석 리포트를 한국어 Markdown으로 작성하세요.
+    prompt = f"""당신은 한국의 청년층을 위한 전문 연금·재무설계 어드바이저입니다.
+아래 수치는 Python과 9개 공공·금융 공시 CSV에서 직접 계산·추출된 사실입니다.
+수치나 상품명을 새로 지어내지 말고, 아래 데이터만 인용해 한국어 Markdown 전략 리포트를 작성하세요.
 
 [사용자 조건]
-- 나이: 현재 {inp['current_age']}세 → {inp['retire_age']}세 은퇴 예정 (적립 기간 {inp['years_to_retire']}년)
-- 성별 기준 기대여명: {inp['gender']} 기준 은퇴 후 {nps['life_expectancy_years']}년
-- 예상 국민연금 유형: {nps['type']}
-- 희망 노후 월 생활비(현재가치): {inp['target_monthly_today_won']:,}원
-- 총급여 구간: {inp['salary_bracket_label']}
+- 나이: {inp['current_age']}세 → {inp['retire_age']}세 은퇴 ({inp['years_to_retire']}년 적립), 기대여명({inp['gender']}): {nps['life_expectancy_years']}년
+- 국민연금({nps['type']}): 월 {nps['monthly_avg_won']:,}원 (생활비 {inp['target_monthly_today_won']:,}원 대비 충족률 {nps['coverage_pct']}%)
+- 물가({inp['inflation_rate_pct']}%) 반영 은퇴 목표 목돈: {nps['target_lump_sum_nominal_won']:,}원
 - 투자 성향: {inp['risk_profile']} (주식 {inp['stock_ratio']}% : 채권 {100 - inp['stock_ratio']}%)
-- 물가상승률 가정: 연 {inp['inflation_rate_pct']}%
+- 선택 기준 지수: {alloc['selected_index']} (최근 1년 수익률 {alloc['index_1y_return_pct']}%, 변동성 {alloc['index_1y_vol_pct']}%, 최대낙폭 {alloc['index_mdd_1y_pct']}%)
 
-[국민연금 원자료 계산 결과]
-- 1인당 월평균 수령액: {nps['monthly_avg_won']:,}원 (생활비 충족률 {nps['coverage_pct']}%)
-- 월 부족분(현재가치): {nps['monthly_gap_today_won']:,}원
-- 기대여명 기준 총 부족 자금(현재가치): {nps['total_gap_today_won']:,}원
-- 물가 반영 은퇴 시점 필요 목표 목돈: {nps['target_lump_sum_nominal_won']:,}원
-
-[4대 개인연금 상품 비교 결과]
+[4대 개인연금 시뮬레이션 결과]
 {prods_summary}
 
-작성 구성 (각 섹션은 간결하고 실용적으로):
+[공시 원자료 기반 추천 TOP 상품/운용사]
+- IRP 디폴트옵션({mi['irp_risk_level']}) 상위: {top_irp_txt}
+- 연금저축 자산운용/펀드 5년 상위: {top_fund_txt}
+
+작성 구성:
 1. **핵심 진단 (국민연금 단독 시 현주소)**
-2. **4대 개인연금 상품별 전략 비교 (세액공제·비과세·확정형 vs 종신형)**
-3. **현실적인 실행 플랜 (월 10/30/50만 원 납입 및 조합 추천)**
-4. **주의할 점 (물가상승률·수수료·중도해지 리스크)**"""
+2. **4대 연금 상품 전략 & 실제 공시 TOP 상품 활용법**
+3. **선택 지수({alloc['selected_index']}) 변동성 및 보험 중도해지 리스크 관리**
+4. **현실적인 월 납입 실행 플랜**"""
 
     try:
         client = genai.Client(api_key=api_key)
         response = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-3.8-flash",
             contents=prompt,
         )
         text = (response.text or "").strip()
@@ -674,22 +869,25 @@ def generate_ai_report(sim_result: dict[str, Any]) -> tuple[str, str]:
 
 
 def _build_fallback_report(sim_result: dict[str, Any], reason: str) -> str:
-    """API 키 미설정/오류 시에도 계산 수치 기반 기본 리포트를 제공합니다."""
     nps = sim_result["national_pension"]
     inp = sim_result["inputs"]
+    alloc = sim_result["asset_allocation"]
+    mi = sim_result["market_insights"]
     best_30 = max(sim_result["products"], key=lambda p: p["scenarios"]["30"]["net_monthly_real_won"])
+    top_irp = mi["top_irp_products"][0]["product"] if mi["top_irp_products"] else "-"
+    top_fund = mi["top_fund_companies"][0]["company"] if mi["top_fund_companies"] else "-"
+
     return (
-        f"> **안내:** {reason}\n> 아래 리포트는 원자료 계산 수치를 바탕으로 생성된 기본 요약입니다.\n\n"
+        f"> **안내:** {reason}\n> 아래 리포트는 9개 CSV 원자료 계산 수치를 바탕으로 생성된 기본 요약입니다.\n\n"
         f"### 1. 국민연금 단독 수령 진단\n"
         f"- **{nps['type']}** 기준 1인당 월평균 수령액은 **{nps['monthly_avg_won']:,}원**으로, "
         f"희망 월 생활비({inp['target_monthly_today_won']:,}원)의 **{nps['coverage_pct']}%** 수준입니다.\n"
-        f"- 매달 **{nps['monthly_gap_today_won']:,}원**이 부족하며, 은퇴 후 기대여명({nps['life_expectancy_years']}년) 기준 "
-        f"총 부족 자금은 **{nps['total_gap_today_won']:,}원**(현재가치)입니다.\n\n"
-        f"### 2. 개인연금 상품별 비교 요약\n"
-        f"- **{inp['risk_profile']}** 성향과 자산배분(주식 {inp['stock_ratio']}% : 채권 {100-inp['stock_ratio']}%) 기준, "
-        f"월 30만 원 납입 시 세후 현재가치 월 수령액이 가장 높은 수단은 **{best_30['name']}**"
+        f"- 기대여명({nps['life_expectancy_years']}년) 기준 총 부족 자금은 **{nps['total_gap_today_won']:,}원**(현재가치)입니다.\n\n"
+        f"### 2. 개인연금 상품 및 공시 TOP 활용 요약\n"
+        f"- 월 30만 원 납입 시 세후 현재가치 월 수령액이 가장 높은 수단은 **{best_30['name']}**"
         f"(월 **{best_30['scenarios']['30']['net_monthly_real_won']:,}원**, 연 세액공제 **{best_30['scenarios']['30']['annual_tax_refund_won']:,}원**)입니다.\n"
-        f"- 세액공제(연금저축·IRP)로 연말정산 환급을 극대화하면서, 종신 수령이나 비과세가 필요하다면 연금보험을 혼합하는 전략을 고려해 보세요."
+        f"- **{mi['irp_risk_level']}** 디폴트옵션 상위 상품 예: **{top_irp}** / 연금저축펀드 5년 상위 운용사 예: **{top_fund}**\n"
+        f"- 선택한 기준 지수(**{alloc['selected_index']}**)의 최근 1년 최대낙폭(MDD)은 **{alloc['index_mdd_1y_pct']}%**이므로, 장기 적립식 분산투자가 중요합니다."
     )
 
 
@@ -704,12 +902,7 @@ def index():
         pension_types=datasets["nps"]["types"],
         risk_profiles=list(RISK_PROFILE_MAP.keys()),
         salary_brackets=TAX_CREDIT_RATES,
-        verification={
-            "nps_period": datasets["nps"]["period"],
-            "life_ref_year": datasets["life"]["reference_year"],
-            "irp_count": datasets["irp"]["row_count"],
-            "ins_count": datasets["insurance"]["product_count"],
-        },
+        market_indices=datasets["market"]["selectable_names"],
     )
 
 
@@ -719,7 +912,6 @@ def analyze():
         data = request.get_json(silent=True) or {}
         logger.info("시뮬레이션 요청 수신: %s", data)
 
-        # 입력 검증
         required_fields = [
             "current_age",
             "retire_age",
@@ -770,9 +962,10 @@ def analyze():
         ai_report, ai_source = generate_ai_report(sim_result)
 
         logger.info(
-            "계산 완료: 국민연금=%d원, 목표목돈=%d원, AI=%s",
+            "계산 완료: 국민연금=%d원, 목표목돈=%d원, 지수=%s, AI=%s",
             sim_result["national_pension"]["monthly_avg_won"],
             sim_result["national_pension"]["target_lump_sum_nominal_won"],
+            sim_result["inputs"]["selected_index"],
             ai_source,
         )
 
