@@ -858,21 +858,36 @@ def generate_ai_report(sim_result: dict[str, Any]) -> tuple[str, str]:
 3. **선택 지수({alloc['selected_index']}) 변동성 및 보험 중도해지 리스크**
 4. **현실적인 월 납입 실행 플랜**"""
 
+    candidate_models = [
+        "gemini-3.8-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-2.5-flash-lite",
+    ]
+
+    last_exc: Exception | None = None
     try:
-        client = genai.Client(api_key=api_key, http_options={"timeout": 25000})
-        response = client.models.generate_content(
-            model="gemini-3.8-flash",
-            contents=prompt,
-            config={"temperature": 0.4},
-        )
-        text = (response.text or "").strip()
-        if not text:
-            raise ValueError("Gemini API 응답이 비어 있습니다.")
-        logger.info("Gemini API 맞춤형 리포트 생성 성공 (길이: %d자)", len(text))
-        return text, "gemini"
+        client = genai.Client(api_key=api_key, http_options={"timeout": 20000})
+        for model_name in candidate_models:
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config={"temperature": 0.4},
+                )
+                text = (response.text or "").strip()
+                if text:
+                    logger.info("Gemini API(%s) 맞춤형 리포트 생성 성공 (길이: %d자)", model_name, len(text))
+                    return text, "gemini"
+            except Exception as model_exc:
+                last_exc = model_exc
+                logger.warning("모델 %s 호출 실패(다음 모델로 자동 전환): %s", model_name, model_exc)
+                continue
+        raise last_exc or ValueError("모든 Gemini 모델 응답이 비어 있습니다.")
     except Exception as exc:
         logger.error("Gemini API 호출 실패: %s", exc)
-        return _build_fallback_report(sim_result, reason=f"Gemini API 호출 중 오류가 발생했습니다: {exc}"), "fallback"
+        return _build_fallback_report(sim_result, reason=f"Gemini API 일시 혼잡/오류로 기본 요약을 표시합니다: {exc}"), "fallback"
 
 
 def _build_fallback_report(sim_result: dict[str, Any], reason: str) -> str:
