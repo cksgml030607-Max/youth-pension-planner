@@ -101,9 +101,6 @@ function validateInputs(payload) {
   if (payload.target_monthly_expense < 50 || payload.target_monthly_expense > 2000) {
     return "희망 노후 월 생활비는 50만 원 ~ 2,000만 원 사이로 입력해 주세요.";
   }
-  if (payload.inflation_rate < 0 || payload.inflation_rate > 10) {
-    return "물가상승률은 0% ~ 10% 사이여야 합니다.";
-  }
   return null;
 }
 
@@ -326,7 +323,7 @@ function renderResults(data) {
   document.getElementById("kpi-life-exp").textContent = `${inp.retire_age}세 은퇴 후 기대여명 ${nps.life_expectancy_years}년`;
 
   document.getElementById("kpi-target-lump").textContent = formatWon(nps.target_lump_sum_nominal_won);
-  document.getElementById("kpi-nominal-gap").textContent = `물가 ${inp.inflation_rate_pct}% 반영 은퇴 시점 기준`;
+  document.getElementById("kpi-nominal-gap").textContent = `한국은행 물가안정목표 연 ${inp.inflation_rate_pct}% 자동 반영`;
 
   const tbody = document.getElementById("products-tbody");
   tbody.innerHTML = "";
@@ -387,6 +384,7 @@ function renderResults(data) {
     <li><strong>연금저축보험 상품비교:</strong> ${v.insurance_products_count}개 상품 (평균 공시이율 ${v.insurance_avg_rate_pct}%)</li>
     <li><strong>퇴직연금 디폴트옵션:</strong> ${v.irp_products_count}개 포트폴리오</li>
     <li><strong>KRX 지수 시세:</strong> ${v.market_index_rows.toLocaleString()}건 (KRX 300 등락률 ${v.krx300_period_change_pct}%)</li>
+    <li><strong>물가상승률 기준:</strong> 한국은행 물가안정목표 연 ${inp.inflation_rate_pct}% 고정 적용</li>
   `;
 
   renderCharts(sim);
@@ -461,7 +459,6 @@ async function runAnalysis() {
     pension_type: document.getElementById("pension_type").value,
     target_monthly_expense: Number(document.getElementById("target_monthly_expense").value),
     salary_bracket: document.getElementById("salary_bracket").value,
-    inflation_rate: Number(document.getElementById("inflation_rate").value),
     payout_years: Number(document.getElementById("payout_years").value),
     risk_profile: document.getElementById("risk_profile").value,
     stock_ratio: Number(document.getElementById("stock_ratio").value),

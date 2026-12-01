@@ -34,6 +34,8 @@ TAX_CREDIT_RATES = {
     "5500_above": {"label": "총급여 5,500만 원 초과 (13.2%)", "rate": 0.132},
 }
 
+DEFAULT_INFLATION_RATE_PCT = 2.0  # 한국은행 물가안정목표 연 2.0%
+
 PRODUCT_RULES = {
     "연금저축펀드": {
         "tax_deductible": True,
@@ -612,7 +614,7 @@ def run_simulation(payload: dict[str, Any]) -> dict[str, Any]:
     pension_type = payload["pension_type"]
     target_monthly_man = float(payload["target_monthly_expense"])
     salary_bracket = payload["salary_bracket"]
-    inflation_pct = float(payload["inflation_rate"])
+    inflation_pct = float(payload.get("inflation_rate", DEFAULT_INFLATION_RATE_PCT))
     risk_profile = payload["risk_profile"]
     stock_ratio = int(payload["stock_ratio"])
     payout_years_fixed = int(payload["payout_years"])
@@ -919,7 +921,6 @@ def analyze():
             "pension_type",
             "target_monthly_expense",
             "salary_bracket",
-            "inflation_rate",
             "risk_profile",
             "stock_ratio",
             "payout_years",
@@ -931,7 +932,7 @@ def analyze():
         current_age = int(data["current_age"])
         retire_age = int(data["retire_age"])
         target_expense = float(data["target_monthly_expense"])
-        inflation_rate = float(data["inflation_rate"])
+        inflation_rate = float(data.get("inflation_rate", DEFAULT_INFLATION_RATE_PCT))
         stock_ratio = int(data["stock_ratio"])
         payout_years = int(data["payout_years"])
 
