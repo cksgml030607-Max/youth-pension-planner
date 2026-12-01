@@ -859,11 +859,11 @@ def generate_ai_report(sim_result: dict[str, Any]) -> tuple[str, str]:
 4. **현실적인 월 납입 실행 플랜**"""
 
     try:
-        client = genai.Client(api_key=api_key)
+        client = genai.Client(api_key=api_key, http_options={"timeout": 25000})
         response = client.models.generate_content(
             model="gemini-3.8-flash",
             contents=prompt,
-            config={"max_output_tokens": 1200, "temperature": 0.4},
+            config={"temperature": 0.4},
         )
         text = (response.text or "").strip()
         if not text:
