@@ -23,107 +23,120 @@
   </header>
 
   <main class="container main-layout">
-    <!-- 입력 폼 섹션 -->
-    <section class="card form-card">
-      <div class="card-header">
-        <h2>1. 내 조건 및 투자 성향 입력</h2>
-        <p class="hint">모든 핵심 수치는 업로드된 9개 공공·금융 CSV 원자료로 Python에서 직접 계산합니다.</p>
-      </div>
+    <!-- 왼쪽: 입력 폼 사이드바 -->
+    <aside class="sidebar-panel">
+      <section class="card form-card">
+        <div class="card-header">
+          <h2>1. 내 조건 및 투자 성향 입력</h2>
+          <p class="hint">9개 공공·금융 CSV 원자료로 Python에서 직접 계산합니다.</p>
+        </div>
 
-      <form id="sim-form" novalidate>
-        <div class="form-grid">
-          <div class="form-group">
-            <label for="current_age">현재 나이 (만)</label>
-            <input type="number" id="current_age" name="current_age" value="29" min="19" max="64" required />
-          </div>
+        <form id="sim-form" novalidate>
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="current_age">현재 나이 (만)</label>
+              <input type="number" id="current_age" name="current_age" value="29" min="19" max="64" required />
+            </div>
 
-          <div class="form-group">
-            <label for="retire_age">은퇴 희망 나이 (만)</label>
-            <input type="number" id="retire_age" name="retire_age" value="65" min="55" max="75" required />
-          </div>
+            <div class="form-group">
+              <label for="retire_age">은퇴 희망 나이 (만)</label>
+              <input type="number" id="retire_age" name="retire_age" value="65" min="55" max="75" required />
+            </div>
 
-          <div class="form-group">
-            <label for="gender">기대여명 기준 성별</label>
-            <select id="gender" name="gender">
-              <option value="전체" selected>전체 평균 (통계청 생명표)</option>
-              <option value="남자">남자</option>
-              <option value="여자">여자</option>
-            </select>
-          </div>
+            <div class="form-group">
+              <label for="gender">기대여명 성별</label>
+              <select id="gender" name="gender">
+                <option value="전체" selected>전체 평균</option>
+                <option value="남자">남자</option>
+                <option value="여자">여자</option>
+              </select>
+            </div>
 
-          <div class="form-group">
-            <label for="pension_type">예상 국민연금 가입 유형</label>
-            <select id="pension_type" name="pension_type">
-              {% for ptype in pension_types %}
-              <option value="{{ ptype }}" {% if ptype == '완전노령연금' %}selected{% endif %}>{{ ptype }}</option>
-              {% endfor %}
-            </select>
-          </div>
+            <div class="form-group">
+              <label for="pension_type">국민연금 유형</label>
+              <select id="pension_type" name="pension_type">
+                {% for ptype in pension_types %}
+                <option value="{{ ptype }}" {% if ptype == '완전노령연금' %}selected{% endif %}>{{ ptype }}</option>
+                {% endfor %}
+              </select>
+            </div>
 
-          <div class="form-group">
-            <label for="target_monthly_expense">희망 노후 월 생활비 (만 원, 현재 가치)</label>
-            <input type="number" id="target_monthly_expense" name="target_monthly_expense" value="250" min="50" max="2000" step="10" required />
-          </div>
+            <div class="form-group full-width">
+              <label for="target_monthly_expense">희망 노후 월 생활비 (만 원, 현재 가치)</label>
+              <input type="number" id="target_monthly_expense" name="target_monthly_expense" value="250" min="50" max="2000" step="10" required />
+            </div>
 
-          <div class="form-group">
-            <label for="salary_bracket">총급여 구간 (연말정산 세액공제율)</label>
-            <select id="salary_bracket" name="salary_bracket">
-              {% for key, info in salary_brackets.items() %}
-              <option value="{{ key }}">{{ info.label }}</option>
-              {% endfor %}
-            </select>
-          </div>
+            <div class="form-group full-width">
+              <label for="salary_bracket">총급여 구간 (연말정산 세액공제율)</label>
+              <select id="salary_bracket" name="salary_bracket">
+                {% for key, info in salary_brackets.items() %}
+                <option value="{{ key }}">{{ info.label }}</option>
+                {% endfor %}
+              </select>
+            </div>
 
-          <div class="form-group">
-            <label for="inflation_rate">예상 연 물가상승률 (%)</label>
-            <input type="number" id="inflation_rate" name="inflation_rate" value="2.0" min="0" max="10" step="0.1" required />
-          </div>
+            <div class="form-group">
+              <label for="inflation_rate">물가상승률 (%)</label>
+              <input type="number" id="inflation_rate" name="inflation_rate" value="2.0" min="0" max="10" step="0.1" required />
+            </div>
 
-          <div class="form-group">
-            <label for="payout_years">확정기간형 인출 기간 (년)</label>
-            <input type="number" id="payout_years" name="payout_years" value="20" min="5" max="40" required />
-          </div>
+            <div class="form-group">
+              <label for="payout_years">확정 인출 (년)</label>
+              <input type="number" id="payout_years" name="payout_years" value="20" min="5" max="40" required />
+            </div>
 
-          <div class="form-group">
-            <label for="risk_profile">개인연금 투자 성향</label>
-            <select id="risk_profile" name="risk_profile">
-              {% for rp in risk_profiles %}
-              <option value="{{ rp }}" {% if rp == '중립형' %}selected{% endif %}>{{ rp }}</option>
-              {% endfor %}
-            </select>
-          </div>
+            <div class="form-group full-width">
+              <label for="risk_profile">개인연금 투자 성향</label>
+              <select id="risk_profile" name="risk_profile">
+                {% for rp in risk_profiles %}
+                <option value="{{ rp }}" {% if rp == '중립형' %}selected{% endif %}>{{ rp }}</option>
+                {% endfor %}
+              </select>
+            </div>
 
-          <div class="form-group slider-group">
-            <label for="stock_ratio">
-              자산배분 비율: 주식 <strong id="stock_ratio_val">50</strong>% : 채권 <strong id="bond_ratio_val">50</strong>%
-            </label>
-            <input type="range" id="stock_ratio" name="stock_ratio" min="0" max="100" step="5" value="50" />
-            <div class="range-labels">
-              <span>안정형(채권 100%)</span>
-              <span>균형(50:50)</span>
-              <span>공격형(주식 100%)</span>
+            <div class="form-group slider-group full-width">
+              <label for="stock_ratio">
+                자산배분: 주식 <strong id="stock_ratio_val">50</strong>% : 채권 <strong id="bond_ratio_val">50</strong>%
+              </label>
+              <input type="range" id="stock_ratio" name="stock_ratio" min="0" max="100" step="5" value="50" />
+              <div class="range-labels">
+                <span>안정(채권 100%)</span>
+                <span>균형(50:50)</span>
+                <span>공격(주식 100%)</span>
+              </div>
             </div>
           </div>
-        </div>
 
-        <div id="error-box" class="alert alert-error hidden" role="alert"></div>
+          <div id="error-box" class="alert alert-error hidden" role="alert"></div>
 
-        <div class="form-actions">
-          <button type="submit" id="submit-btn" class="btn btn-primary">
-            <span class="btn-text">원자료 기반 연금 시뮬레이션 실행</span>
-          </button>
-        </div>
-      </form>
-    </section>
+          <div class="form-actions">
+            <button type="submit" id="submit-btn" class="btn btn-primary btn-block">
+              <span class="btn-text">원자료 기반 연금 시뮬레이션 실행</span>
+            </button>
+          </div>
+        </form>
+      </section>
+    </aside>
 
-    <!-- 로딩 표시 -->
-    <div id="loading-box" class="card loading-card hidden">
-      <div class="spinner"></div>
-      <p>9개 공공·금융 원자료로 수치를 계산하고 AI 해설 리포트를 생성 중입니다...</p>
-    </div>
+    <!-- 오른쪽: 시뮬레이션 결과 영역 -->
+    <section class="content-panel">
+      <!-- 초기 안내 상태 -->
+      <div id="empty-state" class="card empty-state-card">
+        <h3>왼쪽에서 조건을 입력하고 시뮬레이션을 실행해 보세요</h3>
+        <p class="hint">
+          국민연금 단독 수령 시 예상 생활비 충족률과 기대여명 기준 부족 자금을 계산하고,
+          <strong>연금저축펀드 · IRP · 연금저축보험 · 일반 연금보험</strong>의 필요 납입액과 세후 월 수령액을 오른쪽에 한눈에 비교해 드립니다.
+        </p>
+      </div>
 
-    <!-- 결과 섹션 -->
-    <div id="results-section" class="results-wrapper hidden">
+      <!-- 로딩 표시 -->
+      <div id="loading-box" class="card loading-card hidden">
+        <div class="spinner"></div>
+        <p>9개 공공·금융 원자료로 수치를 계산하고 AI 해설 리포트를 생성 중입니다...</p>
+      </div>
+
+      <!-- 결과 섹션 -->
+      <div id="results-section" class="results-wrapper hidden">
       <!-- KPI 카드 -->
       <section class="kpi-grid">
         <article class="kpi-card">
@@ -227,6 +240,7 @@
         <ul id="verification-list" class="verification-list"></ul>
       </section>
     </div>
+    </section>
   </main>
 
   <footer class="footer">

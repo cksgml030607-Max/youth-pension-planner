@@ -1,6 +1,7 @@
 const form = document.getElementById("sim-form");
 const errorBox = document.getElementById("error-box");
 const loadingBox = document.getElementById("loading-box");
+const emptyState = document.getElementById("empty-state");
 const resultsSection = document.getElementById("results-section");
 const stockSlider = document.getElementById("stock_ratio");
 const stockVal = document.getElementById("stock_ratio_val");
@@ -195,8 +196,11 @@ function renderResults(data) {
   `;
 
   renderCharts(sim);
+  if (emptyState) emptyState.classList.add("hidden");
   resultsSection.classList.remove("hidden");
-  resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (window.innerWidth <= 980) {
+    resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 }
 
 function buildMarkdownReport(data) {
@@ -275,6 +279,7 @@ form.addEventListener("submit", async (e) => {
     return;
   }
 
+  if (emptyState) emptyState.classList.add("hidden");
   loadingBox.classList.remove("hidden");
   resultsSection.classList.add("hidden");
 
