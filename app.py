@@ -411,7 +411,11 @@ def load_irp_default_option_data() -> dict[str, Any]:
 
 def load_market_index_data() -> dict[str, Any]:
     """KRX/KOSPI 4개 지수 CSV에서 선택 가능한 7개 대표/섹터 지수의 1년 추이, 수익률, 변동성, MDD를 계산합니다."""
-    idx_df = pd.read_csv(DATA_DIR / "stock_market_index_20251201_20261130.csv", encoding="utf-8-sig")
+    idx_df = pd.read_csv(
+        DATA_DIR / "stock_market_index_20251201_20261130.csv",
+        encoding="utf-8-sig",
+        usecols=["기준일자", "지수명", "지수분류명", "종가", "등락률"],
+    )
     kospi_df = pd.read_csv(DATA_DIR / "KOSPI_전체지수_시세.csv", encoding="cp949")
     krx_chg_df = pd.read_csv(DATA_DIR / "KRX_전체지수_등락률.csv", encoding="cp949")
     krx_quote_df = pd.read_csv(DATA_DIR / "KRX_전체지수_시세.csv", encoding="cp949")
@@ -848,10 +852,10 @@ def generate_ai_report(sim_result: dict[str, Any]) -> tuple[str, str]:
 - IRP 디폴트옵션({mi['irp_risk_level']}) 상위: {top_irp_txt}
 - 연금저축 자산운용/펀드 5년 상위: {top_fund_txt}
 
-작성 구성:
+작성 구성 (각 항목은 핵심만 2~3줄로 간결하게, 전체 1,000자 내외 한국어 Markdown):
 1. **핵심 진단 (국민연금 단독 시 현주소)**
-2. **4대 연금 상품 전략 & 실제 공시 TOP 상품 활용법**
-3. **선택 지수({alloc['selected_index']}) 변동성 및 보험 중도해지 리스크 관리**
+2. **4대 연금 상품 전략 & 공시 TOP 상품 활용법**
+3. **선택 지수({alloc['selected_index']}) 변동성 및 보험 중도해지 리스크**
 4. **현실적인 월 납입 실행 플랜**"""
 
     try:
@@ -859,6 +863,7 @@ def generate_ai_report(sim_result: dict[str, Any]) -> tuple[str, str]:
         response = client.models.generate_content(
             model="gemini-3.8-flash",
             contents=prompt,
+            config={"max_output_tokens": 1200, "temperature": 0.4},
         )
         text = (response.text or "").strip()
         if not text:
@@ -960,21 +965,15 @@ def analyze():
             return jsonify({"error": "유효하지 않은 성별 기준입니다."}), 400
 
         sim_result = run_simulation(data)
-        ai_report, ai_source = generate_ai_report(sim_result)
 
         logger.info(
-            "계산 완료: 국민연금=%d원, 목표목돈=%d원, 지수=%s, AI=%s",
+            "계산 완료(즉시 반환): 국민연금=%d원, 목표목돈=%d원, 지수=%s",
             sim_result["national_pension"]["monthly_avg_won"],
             sim_result["national_pension"]["target_lump_sum_nominal_won"],
             sim_result["inputs"]["selected_index"],
-            ai_source,
         )
 
-        return jsonify({
-            "simulation": sim_result,
-            "ai_report": ai_report,
-            "ai_source": ai_source,
-        })
+        return jsonify({"simulation": sim_result})
 
     except ValueError as ve:
         logger.warning("입력값 형식 오류: %s", ve)
@@ -982,6 +981,22 @@ def analyze():
     except Exception as exc:
         logger.exception("분석 처리 중 서버 오류 발생: %s", exc)
         return jsonify({"error": f"분석 중 오류가 발생했습니다: {exc}"}), 500
+
+
+@app.route("/ai-report", methods=["POST"])
+def ai_report():
+    """계산 완료된 시뮬레이션 JSON을 받아 Gemini AI 맞춤형 리포트만 비동기로 생성합니다."""
+    try:
+        data = request.get_json(silent=True) or {}
+        sim_result = data.get("simulation")
+        if not sim_result or "national_pension" not in sim_result:
+            return jsonify({"error": "시뮬레이션 결과 데이터가 누락되었습니다."}), 400
+
+        report_text, ai_source = generate_ai_report(sim_result)
+        return jsonify({"ai_report": report_text, "ai_source": ai_source})
+    except Exception as exc:
+        logger.exception("AI 리포트 생성 중 오류: %s", exc)
+        return jsonify({"error": f"AI 리포트 생성 중 오류가 발생했습니다: {exc}"}), 500
 
 
 if __name__ == "__main__":

@@ -371,10 +371,8 @@ function renderResults(data) {
   `;
 
   document.getElementById("ai-source-note").textContent =
-    data.ai_source === "gemini"
-      ? "Google Gemini API가 9개 CSV 원자료 수치와 추천 상품을 바탕으로 생성한 전략 리포트입니다."
-      : "기본 요약 리포트입니다. (.env에 GEMINI_API_KEY를 입력하면 Gemini AI 맞춤형 리포트가 생성됩니다.)";
-  document.getElementById("ai-report-body").textContent = data.ai_report;
+    "수치 계산이 완료되었습니다. Gemini AI 전략 리포트를 불러오는 중입니다...";
+  document.getElementById("ai-report-body").textContent = "AI가 맞춤형 전략 리포트를 작성 중입니다... (다른 차트와 표를 먼저 확인하실 수 있습니다.)";
 
   const v = sim.verification;
   document.getElementById("verification-list").innerHTML = `
@@ -422,7 +420,7 @@ function buildMarkdownReport(data) {
 ${rows}
 
 ## 3. AI 맞춤형 전략 리포트
-${data.ai_report}
+${data.ai_report || "(AI 리포트 생성 중)"}
 `;
 }
 
@@ -487,11 +485,41 @@ async function runAnalysis() {
     if (!res.ok) {
       throw new Error(data.error || "서버 응답 오류가 발생했습니다.");
     }
+    data.ai_report = "";
     renderResults(data);
+    loadingBox.classList.add("hidden");
+
+    // 2단계: AI 리포트만 비동기로 별도 요청
+    fetchAiReport(data.simulation);
   } catch (err) {
     showError(err.message || "분석 요청 중 오류가 발생했습니다.");
-  } finally {
     loadingBox.classList.add("hidden");
+  }
+}
+
+async function fetchAiReport(simulation) {
+  try {
+    const res = await fetch("/ai-report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ simulation }),
+    });
+    const aiData = await res.json();
+    if (!res.ok) {
+      throw new Error(aiData.error || "AI 리포트 생성 실패");
+    }
+    if (latestResponseData) {
+      latestResponseData.ai_report = aiData.ai_report;
+      latestResponseData.ai_source = aiData.ai_source;
+    }
+    document.getElementById("ai-source-note").textContent =
+      aiData.ai_source === "gemini"
+        ? "Google Gemini API가 9개 CSV 원자료 수치와 추천 상품을 바탕으로 생성한 전략 리포트입니다."
+        : "기본 요약 리포트입니다. (.env에 GEMINI_API_KEY를 입력하면 Gemini AI 맞춤형 리포트가 생성됩니다.)";
+    document.getElementById("ai-report-body").textContent = aiData.ai_report;
+  } catch (err) {
+    document.getElementById("ai-source-note").textContent = "AI 리포트 생성 중 오류가 발생했습니다.";
+    document.getElementById("ai-report-body").textContent = err.message || "잠시 후 다시 시도해 주세요.";
   }
 }
 
