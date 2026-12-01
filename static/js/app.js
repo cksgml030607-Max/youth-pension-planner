@@ -41,6 +41,56 @@ function showError(msg) {
   errorBox.classList.remove("hidden");
 }
 
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderMarkdownHtml(md) {
+  const lines = escapeHtml(md).split(/\r?\n/);
+  let html = "";
+  let inList = false;
+
+  const formatInline = (text) =>
+    text.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`(.+?)`/g, "<code>$1</code>");
+
+  lines.forEach((raw) => {
+    const line = raw.trim();
+    if (!line) {
+      if (inList) {
+        html += "</ul>";
+        inList = false;
+      }
+      return;
+    }
+    if (line.startsWith("### ")) {
+      if (inList) { html += "</ul>"; inList = false; }
+      html += `<h3>${formatInline(line.slice(4))}</h3>`;
+    } else if (line.startsWith("#### ") || line.startsWith("## ")) {
+      if (inList) { html += "</ul>"; inList = false; }
+      const offset = line.startsWith("#### ") ? 5 : 3;
+      html += `<h4>${formatInline(line.slice(offset))}</h4>`;
+    } else if (line.startsWith("&gt; ")) {
+      if (inList) { html += "</ul>"; inList = false; }
+      html += `<blockquote>${formatInline(line.slice(5))}</blockquote>`;
+    } else if (line.startsWith("- ") || line.startsWith("* ")) {
+      if (!inList) {
+        html += "<ul>";
+        inList = true;
+      }
+      html += `<li>${formatInline(line.slice(2))}</li>`;
+    } else {
+      if (inList) { html += "</ul>"; inList = false; }
+      html += `<p>${formatInline(line)}</p>`;
+    }
+  });
+  if (inList) html += "</ul>";
+  return html || "<p>리포트 내용이 없습니다.</p>";
+}
+
 function clearError() {
   errorBox.textContent = "";
   errorBox.classList.add("hidden");
@@ -325,6 +375,18 @@ function renderResults(data) {
   document.getElementById("kpi-target-lump").textContent = formatWon(nps.target_lump_sum_nominal_won);
   document.getElementById("kpi-nominal-gap").textContent = `한국은행 물가안정목표 연 ${inp.inflation_rate_pct}% 자동 반영`;
 
+  // 초보자용 한눈에 보는 결론 배너
+  const best30 = sim.products.reduce((best, cur) =>
+    cur.scenarios["30"].net_monthly_real_won > best.scenarios["30"].net_monthly_real_won ? cur : best
+  );
+  const gapTxt = nps.monthly_gap_today_won > 0
+    ? `국민연금만으로는 매달 약 <strong>${formatWon(nps.monthly_gap_today_won)}</strong>이 부족해요.`
+    : `국민연금만으로도 희망 생활비를 <strong>100%</strong> 충당할 수 있어요!`;
+  document.getElementById("summary-callout-text").innerHTML =
+    `${gapTxt} 여기에 <strong>${best30.name}</strong>으로 매달 <strong>30만 원</strong>씩 추가 납입하면 ` +
+    `은퇴 후 국민연금과 합쳐 월 <strong>${formatWon(best30.scenarios["30"].total_monthly_real_won)}</strong>(생활비의 <strong>${best30.scenarios["30"].total_coverage_pct}%</strong>)을 받을 수 있고, ` +
+    `매년 연말정산에서 약 <strong>${formatWon(best30.scenarios["30"].annual_tax_refund_won)}</strong>을 돌려받아요.`;
+
   const tbody = document.getElementById("products-tbody");
   tbody.innerHTML = "";
   sim.products.forEach((p) => {
@@ -516,7 +578,7 @@ async function fetchAiReport(simulation) {
       aiData.ai_source === "gemini"
         ? "Google Gemini API가 9개 CSV 원자료 수치와 추천 상품을 바탕으로 생성한 전략 리포트입니다."
         : "기본 요약 리포트입니다. (.env에 GEMINI_API_KEY를 입력하면 Gemini AI 맞춤형 리포트가 생성됩니다.)";
-    document.getElementById("ai-report-body").textContent = aiData.ai_report;
+    document.getElementById("ai-report-body").innerHTML = renderMarkdownHtml(aiData.ai_report);
   } catch (err) {
     document.getElementById("ai-source-note").textContent = "AI 리포트 생성 중 오류가 발생했습니다.";
     document.getElementById("ai-report-body").textContent = err.message || "잠시 후 다시 시도해 주세요.";
