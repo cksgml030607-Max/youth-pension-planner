@@ -327,13 +327,14 @@ def load_insurance_product_data() -> dict[str, Any]:
 
     return {
         "row_count": len(df),
-        "product_count": int(df.iloc[:, 1].nunique()),
+        "product_count": len(products_list),
         "avg_declared_rate": round(float(rates.mean()), 2),
         "min_declared_rate": round(float(rates.min()), 2),
         "max_declared_rate": round(float(rates.max()), 2),
         "estimated_expense_drag": 0.55,
         "refund_curve": refund_curve,
-        "top_products": products_list[:8],
+        "top_products": products_list[:10],
+        "all_products_list": products_list,
         "all_products_map": {p["product"]: p for p in products_list},
     }
 
@@ -357,6 +358,7 @@ def load_irp_default_option_data() -> dict[str, Any]:
     by_risk: dict[str, dict[str, Any]] = {}
     top_by_risk: dict[str, list[dict[str, Any]]] = {}
     all_products_map: dict[str, dict[str, Any]] = {}
+    all_products_list: list[dict[str, Any]] = []
 
     for level in ["초저위험", "저위험", "중위험", "고위험"]:
         sub = clean_df[clean_df["risk_level"] == level].copy()
@@ -379,10 +381,10 @@ def load_irp_default_option_data() -> dict[str, Any]:
 
         # 3년 수익률 기준 정렬 (없으면 1년 수익률)
         sub["sort_key"] = sub["ret_3y_cum"].fillna(sub["ret_1y"])
-        top_sub = sub.dropna(subset=["sort_key"]).sort_values("sort_key", ascending=False).head(5)
+        sorted_sub = sub.dropna(subset=["sort_key"]).sort_values("sort_key", ascending=False)
 
-        top_list = []
-        for _, r in top_sub.iterrows():
+        level_items = []
+        for _, r in sorted_sub.iterrows():
             r3_cum = float(r["ret_3y_cum"]) if pd.notna(r["ret_3y_cum"]) else None
             r3_ann = (((1.0 + r3_cum / 100.0) ** (1.0 / 3.0) - 1.0) * 100.0) if (r3_cum is not None and r3_cum > -100) else None
             item = {
@@ -396,16 +398,85 @@ def load_irp_default_option_data() -> dict[str, Any]:
                 "ret_3y_ann": round(r3_ann, 2) if r3_ann is not None else round(float(r["ret_1y"]), 2),
                 "fee": round(float(r["fee"]), 2) if pd.notna(r["fee"]) else 0.0,
             }
-            top_list.append(item)
+            level_items.append(item)
             all_products_map[item["product"]] = item
+            all_products_list.append(item)
 
-        top_by_risk[level] = top_list
+        top_by_risk[level] = level_items[:10]
 
     return {
-        "row_count": len(df),
+        "row_count": len(all_products_list),
         "by_risk": by_risk,
         "top_by_risk": top_by_risk,
+        "all_products_list": all_products_list,
         "all_products_map": all_products_map,
+    }
+
+
+def load_fund_product_data() -> dict[str, Any]:
+    """연금저축펀드_상품비교_공시.csv에서 개별 펀드·ETF 공시 상품 목록(2,980여 건)을 파싱합니다."""
+    path = DATA_DIR / "연금저축펀드_상품비교_공시.csv"
+    df = pd.read_csv(path, encoding="utf-8-sig", skiprows=6, header=[0, 1])
+
+    # 금감원 공시 CSV는 1열 헤더가 '자산운용사'로 표기되지만 실제 값은 상품명, 2열이 운용사명임
+    clean_df = pd.DataFrame({
+        "product": df.iloc[:, 0].astype(str).str.strip(),
+        "company": df.iloc[:, 1].astype(str).str.strip(),
+        "fund_type": df.iloc[:, 2].astype(str).str.strip(),
+        "risk_grade": df.iloc[:, 3].astype(str).str.strip(),
+        "setup_date": df.iloc[:, 4].astype(str).str.strip(),
+        "sales_status": df.iloc[:, 5].astype(str).str.strip(),
+        "aum_million": df.iloc[:, 6].apply(_clean_number),
+        "ret_1y": df.iloc[:, 7].apply(_clean_number),
+        "ret_3y": df.iloc[:, 8].apply(_clean_number),
+        "ret_5y": df.iloc[:, 9].apply(_clean_number),
+        "ret_10y": df.iloc[:, 11].apply(_clean_number),
+        "fee": df.iloc[:, 13].apply(_clean_number),
+    })
+
+    valid = clean_df[
+        (clean_df["product"] != "")
+        & (clean_df["product"] != "nan")
+        & (clean_df["sales_status"] == "판매")
+    ].copy()
+    valid["sort_key"] = valid["ret_5y"].fillna(valid["ret_3y"]).fillna(valid["ret_1y"])
+    valid = valid.dropna(subset=["sort_key"]).sort_values(["ret_5y", "ret_3y", "ret_1y"], ascending=False, na_position="last")
+
+    products_list: list[dict[str, Any]] = []
+    for _, r in valid.iterrows():
+        r1 = round(float(r["ret_1y"]), 2) if pd.notna(r["ret_1y"]) else None
+        r3 = round(float(r["ret_3y"]), 2) if pd.notna(r["ret_3y"]) else None
+        r5 = round(float(r["ret_5y"]), 2) if pd.notna(r["ret_5y"]) else None
+        r10 = round(float(r["ret_10y"]), 2) if pd.notna(r["ret_10y"]) else None
+        if r5 is not None:
+            applied_ret, ret_basis = r5, "5년 연평균"
+        elif r3 is not None:
+            applied_ret, ret_basis = r3, "3년 연평균"
+        else:
+            applied_ret, ret_basis = r1, "1년 수익률"
+
+        aum_eok = round(float(r["aum_million"]) / 100.0, 1) if pd.notna(r["aum_million"]) else 0.0
+        rg = str(r["risk_grade"]).replace(".0", "")
+        products_list.append({
+            "product": r["product"],
+            "company": r["company"],
+            "fund_type": r["fund_type"],
+            "risk_grade": f"{rg}등급" if rg.isdigit() else rg,
+            "aum_eok": aum_eok,
+            "ret_1y": r1,
+            "ret_3y": r3,
+            "ret_5y": r5,
+            "ret_10y": r10,
+            "fee": round(float(r["fee"]), 2) if pd.notna(r["fee"]) else 0.0,
+            "applied_return_pct": applied_ret,
+            "ret_basis": ret_basis,
+        })
+
+    return {
+        "product_count": len(products_list),
+        "top_products": products_list[:10],
+        "all_products_list": products_list,
+        "all_products_map": {p["product"]: p for p in products_list},
     }
 
 
@@ -476,16 +547,17 @@ def load_market_index_data() -> dict[str, Any]:
 
 
 def get_datasets() -> dict[str, Any]:
-    """9개 CSV 데이터를 한 번만 로드해 메모리에 캐시합니다."""
+    """10개 CSV 데이터를 한 번만 로드해 메모리에 캐시합니다."""
     if not _DATA_CACHE:
-        logger.info("9개 원자료 CSV 파일 로딩 시작...")
+        logger.info("10개 원자료 CSV 파일 로딩 시작...")
         _DATA_CACHE["nps"] = load_nps_data()
         _DATA_CACHE["life"] = load_life_expectancy_data()
         _DATA_CACHE["pension_savings"] = load_pension_savings_data()
         _DATA_CACHE["insurance"] = load_insurance_product_data()
         _DATA_CACHE["irp"] = load_irp_default_option_data()
+        _DATA_CACHE["fund_products"] = load_fund_product_data()
         _DATA_CACHE["market"] = load_market_index_data()
-        logger.info("9개 원자료 CSV 파일 로딩 완료.")
+        logger.info("10개 원자료 CSV 파일 로딩 완료.")
     return _DATA_CACHE
 
 
@@ -528,25 +600,39 @@ def get_expected_net_rates(
     risk_profile: str,
     stock_ratio: int,
     selected_irp_product: str = "",
+    selected_fund_product: str = "",
     selected_ins_product: str = "",
 ) -> dict[str, Any]:
     """원자료 CSV 공시 데이터·선택 상품·투자 성향을 매칭해 4대 상품 순수익률을 산출합니다."""
     ps = datasets["pension_savings"]
     ins = datasets["insurance"]
     irp_data = datasets["irp"]
+    fund_data = datasets["fund_products"]
 
     long_term_stock_ret = 0.075
     long_term_bond_ret = 0.032
     alloc_gross_ret = (stock_ratio / 100.0) * long_term_stock_ret + ((100 - stock_ratio) / 100.0) * long_term_bond_ret
 
-    # 1) 연금저축펀드
-    fund_fee = ps["fund_avg_fee_5y"] / 100.0
-    if risk_profile == "안정형":
-        fund_gross = max(0.038, alloc_gross_ret)
-    elif risk_profile == "중립형":
-        fund_gross = max(0.055, alloc_gross_ret)
+    # 1) 연금저축펀드: 특정 펀드/ETF 선택 시 해당 상품 실측 수치, 미선택 시 자산배분·성향 기준
+    fund_map = fund_data["all_products_map"]
+    if selected_fund_product and selected_fund_product in fund_map:
+        f_info = fund_map[selected_fund_product]
+        fund_gross_raw = f_info["applied_return_pct"] / 100.0
+        fund_gross = min(0.105, max(0.020, fund_gross_raw))
+        fund_fee = f_info["fee"] / 100.0
+        fund_note = (
+            f"선택 상품 [{selected_fund_product}] 실측 {f_info['ret_basis']}"
+            f"({f_info['applied_return_pct']}%, 장기상한 10.5%) - 연평균 수수료({f_info['fee']}%)"
+        )
     else:
-        fund_gross = max(0.072, alloc_gross_ret)
+        fund_fee = ps["fund_avg_fee_5y"] / 100.0
+        if risk_profile == "안정형":
+            fund_gross = max(0.038, alloc_gross_ret)
+        elif risk_profile == "중립형":
+            fund_gross = max(0.055, alloc_gross_ret)
+        else:
+            fund_gross = max(0.072, alloc_gross_ret)
+        fund_note = f"자산배분(주식 {stock_ratio}%:채권 {100-stock_ratio}%) 및 공시 펀드 평균 수수료({ps['fund_avg_fee_5y']}%) 반영"
     fund_net = max(0.015, fund_gross - fund_fee)
 
     # 2) IRP: 특정 상품 선택 시 해당 상품 실측 수치, 미선택 시 성향별 평균
@@ -585,7 +671,7 @@ def get_expected_net_rates(
             "gross_pct": round(fund_gross * 100, 2),
             "fee_pct": round(fund_fee * 100, 2),
             "net_pct": round(fund_net * 100, 2),
-            "source_note": f"자산배분(주식 {stock_ratio}%:채권 {100-stock_ratio}%) 및 공시 펀드 평균 수수료({ps['fund_avg_fee_5y']}%) 반영",
+            "source_note": fund_note,
         },
         "IRP (개인형 퇴직연금)": {
             "gross_pct": round(irp_gross * 100, 2),
@@ -624,6 +710,7 @@ def run_simulation(payload: dict[str, Any]) -> dict[str, Any]:
     payout_years_fixed = int(payload["payout_years"])
     selected_index = payload.get("selected_index", "코스피")
     selected_irp_product = payload.get("selected_irp_product", "")
+    selected_fund_product = payload.get("selected_fund_product", "")
     selected_ins_product = payload.get("selected_ins_product", "")
 
     years_to_retire = retire_age - current_age
@@ -656,7 +743,7 @@ def run_simulation(payload: dict[str, Any]) -> dict[str, Any]:
     # 4) 4대 상품별 시뮬레이션
     tax_credit_rate = TAX_CREDIT_RATES[salary_bracket]["rate"]
     net_rates = get_expected_net_rates(
-        datasets, risk_profile, stock_ratio, selected_irp_product, selected_ins_product
+        datasets, risk_profile, stock_ratio, selected_irp_product, selected_fund_product, selected_ins_product
     )
 
     scenario_amounts_man = [10, 30, 50]
@@ -754,13 +841,20 @@ def run_simulation(payload: dict[str, Any]) -> dict[str, Any]:
     market_insights = {
         "irp_risk_level": irp_risk_level,
         "selected_irp_product": selected_irp_product,
+        "selected_fund_product": selected_fund_product,
         "selected_ins_product": selected_ins_product,
         "top_irp_products": datasets["irp"]["top_by_risk"].get(irp_risk_level, []),
+        "top_fund_products": datasets["fund_products"]["top_products"],
         "top_fund_companies": datasets["pension_savings"]["top_funds"],
         "top_ins_companies": datasets["pension_savings"]["top_insurers"],
         "sector_comparison": datasets["pension_savings"]["sector_comparison"],
         "insurance_refund_curve": datasets["insurance"]["refund_curve"],
         "top_insurance_products": datasets["insurance"]["top_products"],
+        "counts": {
+            "irp": datasets["irp"]["row_count"],
+            "fund": datasets["fund_products"]["product_count"],
+            "ins": datasets["insurance"]["product_count"],
+        },
     }
 
     return {
@@ -798,6 +892,7 @@ def run_simulation(payload: dict[str, Any]) -> dict[str, Any]:
             "nps_period": datasets["nps"]["period"],
             "life_ref_year": datasets["life"]["reference_year"],
             "pension_savings_rows": datasets["pension_savings"]["row_count"],
+            "fund_products_count": datasets["fund_products"]["product_count"],
             "insurance_products_count": datasets["insurance"]["product_count"],
             "insurance_avg_rate_pct": datasets["insurance"]["avg_declared_rate"],
             "irp_products_count": datasets["irp"]["row_count"],
@@ -995,6 +1090,55 @@ def analyze():
     except Exception as exc:
         logger.exception("분석 처리 중 서버 오류 발생: %s", exc)
         return jsonify({"error": f"분석 중 오류가 발생했습니다: {exc}"}), 500
+
+
+@app.route("/api/products/search", methods=["GET"])
+def search_products():
+    """IRP·연금저축펀드·연금저축보험 전체 공시 상품 실시간 검색 API."""
+    tab = request.args.get("tab", "fund").strip()
+    query = request.args.get("q", "").strip().lower()
+    risk_level = request.args.get("risk_level", "중위험").strip()
+    try:
+        limit = min(50, max(5, int(request.args.get("limit", 20))))
+    except ValueError:
+        limit = 20
+
+    datasets = get_datasets()
+    if tab == "irp":
+        all_items = datasets["irp"]["all_products_list"]
+        default_items = datasets["irp"]["top_by_risk"].get(risk_level, all_items[:10])
+        search_fields = ("product", "provider", "product_type", "risk_level")
+    elif tab == "ins":
+        all_items = datasets["insurance"]["all_products_list"]
+        default_items = datasets["insurance"]["top_products"]
+        search_fields = ("product", "company")
+    else:
+        all_items = datasets["fund_products"]["all_products_list"]
+        default_items = datasets["fund_products"]["top_products"]
+        search_fields = ("product", "company", "fund_type")
+
+    if not query:
+        return jsonify({
+            "items": default_items,
+            "total_matches": len(all_items),
+            "total_count": len(all_items),
+            "is_filtered": False,
+        })
+
+    tokens = [t for t in query.split() if t]
+    matches = [
+        item for item in all_items
+        if all(
+            any(tok in str(item.get(f, "")).lower() for f in search_fields)
+            for tok in tokens
+        )
+    ]
+    return jsonify({
+        "items": matches[:limit],
+        "total_matches": len(matches),
+        "total_count": len(all_items),
+        "is_filtered": True,
+    })
 
 
 @app.route("/ai-report", methods=["POST"])

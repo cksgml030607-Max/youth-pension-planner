@@ -279,9 +279,22 @@
           </div>
 
           <div class="tab-bar">
-            <button type="button" class="tab-btn active" data-tab="tab-irp">IRP 디폴트옵션 TOP 5</button>
-            <button type="button" class="tab-btn" data-tab="tab-fund">연금저축 자산운용 TOP 5</button>
-            <button type="button" class="tab-btn" data-tab="tab-ins">연금저축보험 상품 TOP 8</button>
+            <button type="button" class="tab-btn active" data-tab="tab-irp">IRP 디폴트옵션 TOP 10</button>
+            <button type="button" class="tab-btn" data-tab="tab-fund">연금저축펀드·ETF TOP 10</button>
+            <button type="button" class="tab-btn" data-tab="tab-ins">연금저축보험 TOP 10</button>
+          </div>
+
+          <div class="product-search-bar">
+            <div class="search-input-wrap">
+              <input
+                type="search"
+                id="product-search-input"
+                placeholder="상품명, 금융회사/운용사, 유형(예: S&amp;P500, 나스닥, TDF, 미래에셋)으로 전체 공시 상품 검색..."
+                autocomplete="off"
+              />
+              <button type="button" id="product-search-clear" class="btn btn-secondary btn-xs hidden">초기화</button>
+            </div>
+            <span id="product-search-status" class="search-status hint">상위 10개 표시 중</span>
           </div>
 
           <div id="tab-irp" class="tab-panel">
@@ -308,12 +321,14 @@
               <table class="comparison-table">
                 <thead>
                   <tr>
-                    <th>금융회사 (자산운용·증권)</th>
-                    <th>적립금 (억 원)</th>
-                    <th>최근 분기</th>
+                    <th>상품명</th>
+                    <th>운용사</th>
+                    <th>유형 / 위험등급</th>
+                    <th>순자산 (억)</th>
+                    <th>1년 / 3년 연평균</th>
                     <th>5년 연평균</th>
-                    <th>10년 연평균</th>
-                    <th>5년 평균 수수료</th>
+                    <th>연 수수료</th>
+                    <th>시뮬레이션</th>
                   </tr>
                 </thead>
                 <tbody id="top-fund-tbody"></tbody>

@@ -12,6 +12,9 @@ const downloadBtn = document.getElementById("download-btn");
 const overrideBox = document.getElementById("active-override-box");
 const overrideText = document.getElementById("active-override-text");
 const resetOverrideBtn = document.getElementById("reset-override-btn");
+const productSearchInput = document.getElementById("product-search-input");
+const productSearchClear = document.getElementById("product-search-clear");
+const productSearchStatus = document.getElementById("product-search-status");
 
 let cashflowChartInstance = null;
 let requiredChartInstance = null;
@@ -21,7 +24,10 @@ let indexLineChartInstance = null;
 let latestResponseData = null;
 
 let selectedIrpProduct = "";
+let selectedFundProduct = "";
 let selectedInsProduct = "";
+let activeProductTab = "tab-irp";
+let searchTimer = null;
 
 function formatWon(won) {
   const num = Math.round(Number(won) || 0);
@@ -99,6 +105,7 @@ function clearError() {
 function updateOverrideUI() {
   const parts = [];
   if (selectedIrpProduct) parts.push(`IRP: ${selectedIrpProduct}`);
+  if (selectedFundProduct) parts.push(`펀드·ETF: ${selectedFundProduct}`);
   if (selectedInsProduct) parts.push(`보험: ${selectedInsProduct}`);
   if (parts.length > 0) {
     overrideText.textContent = `적용 중인 실제 상품 → ${parts.join(" / ")}`;
@@ -110,6 +117,7 @@ function updateOverrideUI() {
 
 resetOverrideBtn.addEventListener("click", () => {
   selectedIrpProduct = "";
+  selectedFundProduct = "";
   selectedInsProduct = "";
   updateOverrideUI();
   runAnalysis();
@@ -137,7 +145,9 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
     btn.classList.add("active");
-    document.getElementById(btn.dataset.tab).classList.remove("hidden");
+    activeProductTab = btn.dataset.tab;
+    document.getElementById(activeProductTab).classList.remove("hidden");
+    executeProductSearch();
   });
 });
 
@@ -284,77 +294,186 @@ function renderCharts(sim) {
   });
 }
 
-function renderTopProducts(mi) {
-  document.getElementById("top-products-hint").textContent =
-    `현재 성향(${mi.irp_risk_level}) 기준 상위 공시 상품입니다. '적용'을 누르면 해당 상품의 실제 수익률·수수료로 재계산합니다.`;
-
-  // IRP TOP 5
+function renderIrpRows(items) {
   const irpTbody = document.getElementById("top-irp-tbody");
   irpTbody.innerHTML = "";
-  mi.top_irp_products.forEach((item) => {
-    const isSelected = mi.selected_irp_product === item.product;
+  if (!items.length) {
+    irpTbody.innerHTML = `<tr><td colspan="7" class="hint">검색 결과가 없습니다. 다른 키워드로 입력해 보세요.</td></tr>`;
+    return;
+  }
+  items.forEach((item) => {
+    const isSelected = selectedIrpProduct === item.product;
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td><strong>${item.product}</strong></td>
-      <td>${item.provider}</td>
-      <td>${item.product_type}<br /><small class="hint">${item.principal_guaranteed}</small></td>
+      <td><strong>${escapeHtml(item.product)}</strong></td>
+      <td>${escapeHtml(item.provider)}</td>
+      <td>${escapeHtml(item.product_type)}<br /><small class="hint">${escapeHtml(item.principal_guaranteed)}</small></td>
       <td>${item.ret_1y !== null ? item.ret_1y + "%" : "-"}</td>
       <td>${item.ret_3y_cum !== null ? item.ret_3y_cum + "%" : "-"}<br /><small class="hint">(연 ${item.ret_3y_ann}%)</small></td>
       <td>${item.fee}%</td>
-      <td><button type="button" class="btn btn-secondary btn-xs apply-irp-btn" data-name="${item.product}">${isSelected ? "적용중" : "이 상품 적용"}</button></td>
+      <td><button type="button" class="btn btn-secondary btn-xs apply-irp-btn" data-name="${escapeHtml(item.product)}">${isSelected ? "적용중" : "이 상품 적용"}</button></td>
     `;
     irpTbody.appendChild(tr);
   });
 
-  document.querySelectorAll(".apply-irp-btn").forEach((btn) => {
+  irpTbody.querySelectorAll(".apply-irp-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       selectedIrpProduct = btn.dataset.name;
       updateOverrideUI();
       runAnalysis();
     });
   });
+}
 
-  // 연금저축 자산운용 TOP 5
+function renderFundRows(items) {
   const fundTbody = document.getElementById("top-fund-tbody");
   fundTbody.innerHTML = "";
-  mi.top_fund_companies.forEach((f) => {
+  if (!items.length) {
+    fundTbody.innerHTML = `<tr><td colspan="8" class="hint">검색 결과가 없습니다. 다른 키워드(예: S&amp;P500, 나스닥, TDF, 배당)로 입력해 보세요.</td></tr>`;
+    return;
+  }
+  items.forEach((f) => {
+    const isSelected = selectedFundProduct === f.product;
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td><strong>${f.company}</strong></td>
-      <td>${f.reserves_eok.toLocaleString()}억</td>
-      <td>${f.ret_25q3 !== null ? f.ret_25q3 + "%" : "-"}</td>
-      <td><strong>${f.ret_5y}%</strong></td>
-      <td>${f.ret_10y !== null ? f.ret_10y + "%" : "-"}</td>
-      <td>${f.fee_5y}%</td>
+      <td><strong>${escapeHtml(f.product)}</strong></td>
+      <td>${escapeHtml(f.company)}</td>
+      <td>${escapeHtml(f.fund_type)}<br /><small class="hint">${escapeHtml(f.risk_grade)}</small></td>
+      <td>${f.aum_eok.toLocaleString()}억</td>
+      <td>${f.ret_1y !== null ? f.ret_1y + "%" : "-"}<br /><small class="hint">(3년 ${f.ret_3y !== null ? f.ret_3y + "%" : "-"})</small></td>
+      <td><strong>${f.ret_5y !== null ? f.ret_5y + "%" : f.applied_return_pct + "% (" + f.ret_basis + ")"}</strong></td>
+      <td>${f.fee}%</td>
+      <td><button type="button" class="btn btn-secondary btn-xs apply-fund-btn" data-name="${escapeHtml(f.product)}">${isSelected ? "적용중" : "이 상품 적용"}</button></td>
     `;
     fundTbody.appendChild(tr);
   });
 
-  // 연금저축보험 상품 TOP 8
+  fundTbody.querySelectorAll(".apply-fund-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedFundProduct = btn.dataset.name;
+      updateOverrideUI();
+      runAnalysis();
+    });
+  });
+}
+
+function renderInsRows(items) {
   const insTbody = document.getElementById("top-ins-tbody");
   insTbody.innerHTML = "";
-  mi.top_insurance_products.forEach((ins) => {
-    const isSelected = mi.selected_ins_product === ins.product;
+  if (!items.length) {
+    insTbody.innerHTML = `<tr><td colspan="7" class="hint">검색 결과가 없습니다. 다른 키워드로 입력해 보세요.</td></tr>`;
+    return;
+  }
+  items.forEach((ins) => {
+    const isSelected = selectedInsProduct === ins.product;
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td>${ins.company}</td>
-      <td><strong>${ins.product}</strong></td>
+      <td>${escapeHtml(ins.company)}</td>
+      <td><strong>${escapeHtml(ins.product)}</strong></td>
       <td><strong>${ins.declared_rate}%</strong></td>
       <td>${ins.refund_1y !== null ? ins.refund_1y + "%" : "-"}</td>
       <td>${ins.refund_10y !== null ? ins.refund_10y + "%" : "-"}</td>
       <td>${ins.refund_15y !== null ? ins.refund_15y + "%" : "-"}</td>
-      <td><button type="button" class="btn btn-secondary btn-xs apply-ins-btn" data-name="${ins.product}">${isSelected ? "적용중" : "이 상품 적용"}</button></td>
+      <td><button type="button" class="btn btn-secondary btn-xs apply-ins-btn" data-name="${escapeHtml(ins.product)}">${isSelected ? "적용중" : "이 상품 적용"}</button></td>
     `;
     insTbody.appendChild(tr);
   });
 
-  document.querySelectorAll(".apply-ins-btn").forEach((btn) => {
+  insTbody.querySelectorAll(".apply-ins-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       selectedInsProduct = btn.dataset.name;
       updateOverrideUI();
       runAnalysis();
     });
   });
+}
+
+function updateSearchStatusText(isFiltered, shownCount, totalMatches, totalCount) {
+  if (!productSearchStatus) return;
+  if (isFiltered) {
+    productSearchStatus.textContent = `검색 결과 ${totalMatches.toLocaleString()}건 중 상위 ${shownCount}개 표시 (전체 ${totalCount.toLocaleString()}개)`;
+  } else {
+    productSearchStatus.textContent = `TOP ${shownCount} 표시 중 (전체 ${totalCount.toLocaleString()}개 검색 가능)`;
+  }
+}
+
+async function executeProductSearch() {
+  if (!latestResponseData) return;
+  const mi = latestResponseData.simulation.market_insights;
+  const tabKey = activeProductTab.replace("tab-", "");
+  const q = productSearchInput ? productSearchInput.value.trim() : "";
+
+  if (productSearchClear) {
+    productSearchClear.classList.toggle("hidden", !q);
+  }
+
+  if (!q) {
+    if (tabKey === "irp") {
+      renderIrpRows(mi.top_irp_products);
+      updateSearchStatusText(false, mi.top_irp_products.length, mi.counts.irp, mi.counts.irp);
+    } else if (tabKey === "fund") {
+      renderFundRows(mi.top_fund_products);
+      updateSearchStatusText(false, mi.top_fund_products.length, mi.counts.fund, mi.counts.fund);
+    } else {
+      renderInsRows(mi.top_insurance_products);
+      updateSearchStatusText(false, mi.top_insurance_products.length, mi.counts.ins, mi.counts.ins);
+    }
+    return;
+  }
+
+  try {
+    const params = new URLSearchParams({
+      tab: tabKey,
+      q,
+      risk_level: mi.irp_risk_level,
+      limit: "20",
+    });
+    const res = await fetch(`/api/products/search?${params.toString()}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (tabKey === "irp") renderIrpRows(data.items);
+    else if (tabKey === "fund") renderFundRows(data.items);
+    else renderInsRows(data.items);
+    updateSearchStatusText(true, data.items.length, data.total_matches, data.total_count);
+  } catch (err) {
+    console.error("상품 검색 오류:", err);
+  }
+}
+
+if (productSearchInput) {
+  productSearchInput.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(executeProductSearch, 200);
+  });
+}
+
+if (productSearchClear) {
+  productSearchClear.addEventListener("click", () => {
+    productSearchInput.value = "";
+    executeProductSearch();
+  });
+}
+
+function renderTopProducts(mi) {
+  document.getElementById("top-products-hint").textContent =
+    `현재 성향(${mi.irp_risk_level}) 기준 TOP 10 공시 상품입니다. 검색창에서 전체 상품(${mi.counts.fund.toLocaleString()}개 펀드·ETF 포함)을 찾아 '이 상품 적용'을 눌러보세요.`;
+
+  renderIrpRows(mi.top_irp_products);
+  renderFundRows(mi.top_fund_products);
+  renderInsRows(mi.top_insurance_products);
+
+  if (productSearchInput && productSearchInput.value.trim()) {
+    executeProductSearch();
+  } else {
+    const tabKey = activeProductTab.replace("tab-", "");
+    const countMap = {
+      irp: [mi.top_irp_products.length, mi.counts.irp],
+      fund: [mi.top_fund_products.length, mi.counts.fund],
+      ins: [mi.top_insurance_products.length, mi.counts.ins],
+    };
+    const [shown, total] = countMap[tabKey] || [10, 0];
+    updateSearchStatusText(false, shown, total, total);
+  }
 }
 
 function renderResults(data) {
@@ -441,6 +560,7 @@ function renderResults(data) {
     <li><strong>국민연금공단 노령종류별 지급현황:</strong> ${v.nps_period}</li>
     <li><strong>통계청 생명표 기대여명:</strong> ${v.life_ref_year} 기준</li>
     <li><strong>금감원 연금저축 비교공시:</strong> ${v.pension_savings_rows}개 금융회사</li>
+    <li><strong>연금저축펀드·ETF 상품공시:</strong> ${v.fund_products_count.toLocaleString()}개 상품</li>
     <li><strong>연금저축보험 상품비교:</strong> ${v.insurance_products_count}개 상품 (평균 공시이율 ${v.insurance_avg_rate_pct}%)</li>
     <li><strong>퇴직연금 디폴트옵션:</strong> ${v.irp_products_count}개 포트폴리오</li>
     <li><strong>KRX 지수 시세:</strong> ${v.market_index_rows.toLocaleString()}건 (KRX 300 등락률 ${v.krx300_period_change_pct}%)</li>
@@ -524,6 +644,7 @@ async function runAnalysis() {
     stock_ratio: Number(document.getElementById("stock_ratio").value),
     selected_index: document.getElementById("selected_index").value,
     selected_irp_product: selectedIrpProduct,
+    selected_fund_product: selectedFundProduct,
     selected_ins_product: selectedInsProduct,
   };
 
